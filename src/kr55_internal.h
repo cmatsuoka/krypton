@@ -184,6 +184,49 @@ void kr55_biquad_set_lowpass(struct kr55_biquad *filter,
                              uint32_t freq_hz, uint32_t sample_rate);
 int32_t kr55_biquad_process(struct kr55_biquad *filter, int32_t sample_q31);
 
+/* Pulse oscillator for the shared metallic buses.
+ *
+ * The phase is the 28-bit accumulator of struct kr55_osc. `duty` is a phase
+ * threshold: the pulse is +1 for phase < duty and -1 otherwise, so a duty of
+ * half a cycle gives a square wave. The KR-55 uses 30-40 % duties; the
+ * asymmetry is what leaks each oscillator's fundamental through the XOR
+ * product's DC term. Pulse edges are corrected with PolyBLEP so the high
+ * Ring1 oscillators do not fold their harmonics back into the audible band.
+ */
+struct kr55_pulse {
+    struct kr55_osc osc;
+    uint32_t duty;          /* 28-bit phase threshold */
+};
+
+/* One sample of the three shared generators. ring1 and ring2 are Q31; noise is
+ * the raw red source, also Q31. The voices apply their own envelopes and
+ * per-voice shaping. */
+struct kr55_bus_frame {
+    int32_t ring1;
+    int32_t ring2;
+    int32_t noise;
+};
+
+/* Shared metallic and noise buses:
+ *   Ring1 - six pulses XORed in three pairs and summed, then a ~5 kHz high-pass;
+ *   Ring2 - two pulses mixed dry with their XOR product, then a ~250 Hz
+ *           high-pass;
+ *   noise - xorshift32 through two cascaded one-pole low-passes ("red").
+ * One of each is generated per sample and shared by every context that uses
+ * the bus. */
+struct kr55_buses {
+    struct kr55_pulse ring1_osc[6];
+    struct kr55_pulse ring2_osc[2];
+    struct kr55_biquad ring1_hp;
+    struct kr55_biquad ring2_hp;
+    uint32_t noise_state;
+    int32_t noise_y1;
+    int32_t noise_y2;
+};
+
+void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate);
+void kr55_buses_process(struct kr55_buses *buses, struct kr55_bus_frame *frame);
+
 /* Symmetric soft clip over [-3, 3]. The result is Q31 and may exceed 1.0 (up
  * to +/-10), so it is returned as int64_t. */
 int64_t kr55_softclip_q31(int64_t sample_q31);
@@ -194,10 +237,11 @@ int64_t kr55_softclip_q31(int64_t sample_q31);
  * project. */
 int32_t kr55_kick_saturate(int32_t sample_q31);
 
-/* One context. Phase 1 only needs the sample rate; later phases add the voice,
- * bus and sequencer state here. */
+/* One context. The shared buses live here; later phases add the voice and
+ * sequencer state. */
 struct kr55_context_s {
     uint32_t sample_rate;
+    struct kr55_buses buses;
 };
 
 /* Internal context init, shared by create and reset. `sample_rate` may be 0. */

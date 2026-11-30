@@ -5,8 +5,9 @@
  * bounded buffer clear. The internal symbols use the kr55_ prefix; the
  * host-visible entry points use krypton_.
  *
- * Phase 1 renders silence: the voice, bus and sequencer state arrives in
- * later phases, and krypton_process() already has its final signature.
+ * The renderer is still silent: the shared Ring1/Ring2/noise buses are part of
+ * the context now, and the voices and sequencer that consume them arrive in
+ * later phases. krypton_process() already has its final signature.
  */
 
 #include <stdlib.h>
@@ -48,6 +49,7 @@ void kr55_init(struct kr55_context_s *ctx, uint32_t sample_rate)
         sample_rate = KRYPTON_DEFAULT_SAMPLE_RATE;
     }
     ctx->sample_rate = sample_rate;
+    kr55_buses_init(&ctx->buses, sample_rate);
 }
 
 krypton_context krypton_create_context(uint32_t sample_rate)
@@ -81,6 +83,7 @@ void krypton_set_sample_rate(krypton_context handle, uint32_t sample_rate)
         sample_rate = KRYPTON_DEFAULT_SAMPLE_RATE;
     }
     ctx->sample_rate = sample_rate;
+    kr55_buses_init(&ctx->buses, sample_rate);
 }
 
 void krypton_reset(krypton_context handle)

@@ -8,6 +8,10 @@
  *                       floor(32767*sin(2*pi*i/1024) + 0.5)
  *   --gain              verify the Q16 gain multiply, including gains above
  *                       unity
+ *   --ring              confirm the Ring1 metallic grid and low-product
+ *                       rejection
+ *   --cowbell-src       confirm the Ring2 716/3826 sum/difference set
+ *   --noise             confirm the red-noise 3-8 kHz band is not starved
  *   --silence [path]    render silence, check it, and write a WAV file
  *
  * Exit status is 0 when every check passed, 1 otherwise.
@@ -52,6 +56,74 @@ static struct kr55_context_s *context_new(void)
         exit(1);
     }
     return ctx;
+}
+
+/* Q31 -> normalised double, for the spectrum checks. The library itself never
+ * uses floating point; only this harness does. */
+static double q31_to_double(int32_t value)
+{
+    return (double)value / 2147483648.0;
+}
+
+/* Magnitude of one frequency bin, Hann-windowed and normalised by the window
+ * sum. The sample array is already in [-1, 1]. */
+static double bin_magnitude(const double *x, size_t n, double freq, double fs)
+{
+    double re = 0.0;
+    double im = 0.0;
+    double wsum = 0.0;
+    size_t i;
+
+    for (i = 0u; i < n; i++) {
+        double w = 0.5 - 0.5 * cos(2.0 * TEST_PI * (double)i
+                                   / (double)(n - 1u));
+        double ph = 2.0 * TEST_PI * freq * (double)i / fs;
+
+        re += w * x[i] * cos(ph);
+        im -= w * x[i] * sin(ph);
+        wsum += w;
+    }
+
+    return sqrt(re * re + im * im) / wsum;
+}
+
+/* Fill `x` with `n` bus samples of the requested field, after discarding
+ * `warmup` samples so the high-pass transients have died away. Saturated
+ * samples (exactly INT32_MAX or INT32_MIN) are counted into `sat_count` when
+ * it is not null; a bus channel must never saturate. */
+static void capture_bus(double *x, size_t n, size_t warmup,
+                        int which, uint32_t sample_rate, size_t *sat_count)
+{
+    struct kr55_buses buses;
+    struct kr55_bus_frame frame;
+    size_t i;
+
+    if (sat_count != 0) {
+        *sat_count = 0;
+    }
+
+    kr55_buses_init(&buses, sample_rate);
+    for (i = 0u; i < warmup; i++) {
+        kr55_buses_process(&buses, &frame);
+    }
+    for (i = 0u; i < n; i++) {
+        int32_t value;
+
+        kr55_buses_process(&buses, &frame);
+        if (which == 0) {
+            value = frame.ring1;
+        } else if (which == 1) {
+            value = frame.ring2;
+        } else {
+            value = frame.noise;
+        }
+
+        if ((sat_count != 0) &&
+            ((value == INT32_MAX) || (value == INT32_MIN))) {
+            (*sat_count)++;
+        }
+        x[i] = q31_to_double(value);
+    }
 }
 
 static int command_init(void)
@@ -272,6 +344,188 @@ static int command_gain(void)
     return failures == 0 ? 0 : 1;
 }
 
+static int command_ring(void)
+{
+    static const double targets[6] = {
+        8164.0, 8320.0, 8685.0, 9576.0, 11834.0, 14659.0
+    };
+    static const double lows[4] = {
+        156.0, 365.0, 891.0, 2825.0
+    };
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const size_t n = 16384u;
+    double *x = (double *)malloc(n * sizeof(double));
+    double target_mag[6];
+    double low_mag[4];
+    double target_min = 1.0e30;
+    double target_max = 0.0;
+    double low_max = 0.0;
+    size_t sat_count = 0;
+    unsigned int i;
+
+    if (x == 0) {
+        printf("FAIL: out of memory\n");
+        failures++;
+        return failures == 0 ? 0 : 1;
+    }
+
+    capture_bus(x, n, 4096u, 0, fs, &sat_count);
+
+    if (sat_count != 0) {
+        printf("FAIL: the Ring1 bus saturates (%lu samples)\n",
+               (unsigned long)sat_count);
+        failures++;
+    } else {
+        ok("the Ring1 bus never saturates");
+    }
+
+    printf("Ring1 metallic grid:\n");
+    for (i = 0u; i < 6u; i++) {
+        target_mag[i] = bin_magnitude(x, n, targets[i], (double)fs);
+        if (target_mag[i] < target_min) {
+            target_min = target_mag[i];
+        }
+        if (target_mag[i] > target_max) {
+            target_max = target_mag[i];
+        }
+        printf("      %7.0f Hz : %.6f\n", targets[i], target_mag[i]);
+    }
+
+    printf("Ring1 low difference products (should be rejected):\n");
+    for (i = 0u; i < 4u; i++) {
+        low_mag[i] = bin_magnitude(x, n, lows[i], (double)fs);
+        if (low_mag[i] > low_max) {
+            low_max = low_mag[i];
+        }
+        printf("      %7.0f Hz : %.6f\n", lows[i], low_mag[i]);
+    }
+
+    if (target_min < 0.1 * target_max) {
+        printf("FAIL: a metallic peak is more than 20 dB below the strongest\n");
+        failures++;
+    } else {
+        ok("all six metallic peaks are present and comparable");
+    }
+
+    if (low_max > 0.5 * target_max) {
+        printf("FAIL: the ~5 kHz high-pass does not reject the low products\n");
+        failures++;
+    } else {
+        ok("the high-pass rejects the low difference products");
+    }
+
+    free(x);
+    return failures == 0 ? 0 : 1;
+}
+
+static int command_cowbell_src(void)
+{
+    static const double expect[7] = {
+        716.0, 3826.0, 3110.0, 4542.0, 2148.0, 1678.0, 5974.0
+    };
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const size_t n = 16384u;
+    double *x = (double *)malloc(n * sizeof(double));
+    double mag[7];
+    double worst_ratio = 1.0e30;
+    size_t sat_count = 0;
+    unsigned int i;
+
+    if (x == 0) {
+        printf("FAIL: out of memory\n");
+        failures++;
+        return failures == 0 ? 0 : 1;
+    }
+
+    capture_bus(x, n, 4096u, 1, fs, &sat_count);
+
+    if (sat_count != 0) {
+        printf("FAIL: the Ring2 bus saturates (%lu samples)\n",
+               (unsigned long)sat_count);
+        failures++;
+    } else {
+        ok("the Ring2 bus never saturates");
+    }
+
+    printf("Ring2 cowbell sum/difference set:\n");
+    for (i = 0u; i < 7u; i++) {
+        mag[i] = bin_magnitude(x, n, expect[i], (double)fs);
+        printf("      %7.0f Hz : %.6f\n", expect[i], mag[i]);
+    }
+
+    /* The 716 Hz line is dry1's own fundamental; it is the component the old
+     * headroom bug crushed, so it gets an absolute floor rather than a ratio
+     * against another partial. */
+    if (mag[0] < 0.05) {
+        printf("FAIL: the 716 Hz fundamental is too weak (%.6f)\n", mag[0]);
+        failures++;
+    } else {
+        ok("the 716 Hz feed is not crushed by a mix headroom error");
+    }
+
+    for (i = 0u; i < 7u; i++) {
+        double ratio = mag[i] / mag[0];
+
+        if (ratio < worst_ratio) {
+            worst_ratio = ratio;
+        }
+    }
+
+    if (worst_ratio < 0.02) {
+        printf("FAIL: a cowbell partial is more than 34 dB below the 716 Hz\n");
+        failures++;
+    } else {
+        ok("the 716/3826 sum and difference set is present");
+    }
+
+    free(x);
+    return failures == 0 ? 0 : 1;
+}
+
+static int command_noise(void)
+{
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const size_t n = 8192u;
+    const unsigned int bins = 192u;
+    double *x = (double *)malloc(n * sizeof(double));
+    double total = 0.0;
+    double band = 0.0;
+    double frac;
+    unsigned int k;
+
+    if (x == 0) {
+        printf("FAIL: out of memory\n");
+        failures++;
+        return failures == 0 ? 0 : 1;
+    }
+
+    capture_bus(x, n, 4096u, 2, fs, 0);
+
+    for (k = 1u; k <= bins; k++) {
+        double freq = (double)k * (double)fs * 0.5 / (double)bins;
+        double m = bin_magnitude(x, n, freq, (double)fs);
+
+        total += m * m;
+        if ((freq >= 3000.0) && (freq <= 8000.0)) {
+            band += m * m;
+        }
+    }
+
+    frac = (total > 0.0) ? (band / total) : 0.0;
+    printf("noise 3-8 kHz energy fraction: %.4f (%.1f dB)\n",
+           frac, 10.0 * log10(frac > 0.0 ? frac : 1.0e-12));
+
+    if (frac < 0.05) {
+        printf("FAIL: the red-noise source starves the snare's 3-8 kHz band\n");
+        failures++;
+    } else {
+        ok("the noise source keeps the 3-8 kHz region alive");
+    }
+
+    free(x);
+    return failures == 0 ? 0 : 1;
+}
+
 static int command_silence(const char *path)
 {
     krypton_context ctx = krypton_create_context(KRYPTON_DEFAULT_SAMPLE_RATE);
@@ -324,6 +578,10 @@ static void usage(const char *program)
            "                     and the sine table footprint\n"
            "  --sine             verify the shared sine table, index by index\n"
            "  --gain             verify the Q16 gain multiply, including >unity\n"
+           "  --ring             confirm the Ring1 metallic grid and low-product\n"
+           "                     rejection\n"
+           "  --cowbell-src      confirm the Ring2 716/3826 sum/difference set\n"
+           "  --noise            confirm the red-noise 3-8 kHz band is not starved\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
            "  --help             this text\n");
@@ -349,6 +607,15 @@ int main(int argc, char **argv)
     }
     if (strcmp(command, "--gain") == 0) {
         return command_gain();
+    }
+    if (strcmp(command, "--ring") == 0) {
+        return command_ring();
+    }
+    if (strcmp(command, "--cowbell-src") == 0) {
+        return command_cowbell_src();
+    }
+    if (strcmp(command, "--noise") == 0) {
+        return command_noise();
     }
     if (strcmp(command, "--silence") == 0) {
         if (argc > 2) {
