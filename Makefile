@@ -3,7 +3,7 @@
 # Targets:
 #   all     build libkrypton.a
 #   test    build the krypton_test harness
-#   check   build and run the phase-1 checks
+#   check   build and run the unit checks
 #   clean   remove the build products
 #
 # The archive is libkrypton.a (-lkrypton) and the public API prefix is
@@ -83,6 +83,7 @@ check: $(TEST)
 	./$(TEST) --ring
 	./$(TEST) --cowbell-src
 	./$(TEST) --noise
+	./$(TEST) --shaper
 	./$(TEST) --env
 	./$(TEST) --gate
 	./$(TEST) --body

@@ -9,7 +9,8 @@
  * New in this project:
  *   - the two-stage exponential envelope (kr55_env2),
  *   - the end gate (kr55_end_gate),
- *   - the asymmetric kick saturator (kr55_kick_saturate),
+ *   - the asymmetric kick saturator (kr55_kick_saturate) and the DC blocker
+ *     that removes its offset from the kick path (kr55_dc_block),
  *   - the swept sine body model and its optional two-pole resonator
  *     (kr55_body, kr55_resonator), with the true-time-constant coefficient
  *     helper they share (kr55_one_pole_coef_us).
@@ -553,18 +554,23 @@ int32_t kr55_biquad_process(struct kr55_biquad *filter, int32_t sample_q31)
 
 /* Soft clip over [-3, 3], with the table's /10 scaling undone.
  *
- * The result is Q31 and may exceed 1.0 (up to +/-10), so it is returned as
- * int64_t. */
+ * The curve is evaluated on |x| and the sign applied to the result, so the
+ * transfer is exactly odd: the stored table mirrors by negation, but
+ * interpolating the signed input directly drifts fractions of a table step
+ * on the negative side. The result is Q31 and may exceed 1.0 (up to +/-10),
+ * so it is returned as int64_t. */
 int64_t kr55_softclip_q31(int64_t sample_q31)
 {
     const int64_t limit = 3 * Q31_ONE;
-    int64_t u;
+    int64_t magnitude;
     int64_t pos_q;
+    int64_t value;
+    uint32_t u;
     int32_t pos;
     uint32_t frac;
     int32_t v0;
     int32_t v1;
-    int64_t value;
+    int negative;
 
     if (sample_q31 >= limit) {
         return (int64_t)INT32_MAX * 10;
@@ -573,27 +579,28 @@ int64_t kr55_softclip_q31(int64_t sample_q31)
         return -(int64_t)INT32_MAX * 10;
     }
 
-    u = (sample_q31 * 715827883LL) >> 31;
-    if (u >= Q31_ONE) {
-        return (int64_t)INT32_MAX * 10;
-    }
-    if (u <= -Q31_ONE) {
-        return -(int64_t)INT32_MAX * 10;
-    }
+    /* u = |x|/3 in unsigned Q31, rounded half away from zero. It is a
+     * magnitude, so it needs uint32_t: just below the limit it reaches 2^31
+     * (and 2^31+1 after rounding), which int32_t cannot hold. */
+    magnitude = (sample_q31 < 0) ? -sample_q31 : sample_q31;
+    negative = (sample_q31 < 0);
+    u = (uint32_t)((magnitude * 715827883LL + (1LL << 30)) >> 31);
 
     pos_q = (u + Q31_ONE) * (KR55_SOFTCLIP_TABLE_SIZE - 1);
     pos = (int32_t)(pos_q >> 32);
     frac = (uint32_t)(pos_q & 0xFFFFFFFFu);
 
     if (pos >= KR55_SOFTCLIP_TABLE_SIZE - 1) {
-        return (int64_t)kr55_softclip[KR55_SOFTCLIP_TABLE_SIZE - 1] * 10;
+        value = (int64_t)kr55_softclip[KR55_SOFTCLIP_TABLE_SIZE - 1] * 10;
+        return negative ? -value : value;
     }
 
     v0 = kr55_softclip[pos];
     v1 = kr55_softclip[pos + 1];
     value = (int64_t)v0 + (((int64_t)(v1 - v0) * (int64_t)frac) >> 32);
+    value *= 10;
 
-    return value * 10;
+    return negative ? -value : value;
 }
 
 /* Asymmetric kick saturator: y = x + (a * x^2) >> 31 in Q31 units.
@@ -611,4 +618,66 @@ int32_t kr55_kick_saturate(int32_t sample_q31)
     int64_t out = (int64_t)sample_q31 + even;
 
     return kr55_sat_i64_to_i32(out);
+}
+
+/* DC blocker: the input minus a one-pole low-pass that tracks its low end.
+ *
+ * The kick saturator biases its output upward (the even x^2 term), so the
+ * kick voice removes that offset with one of these at a ~20 Hz corner. The
+ * rate is omega = 2*pi*cutoff/sample_rate in Q30, the same first-order rate
+ * kr55_one_pole_coef_us() produces for tau = 1/(2*pi*cutoff), so setting the
+ * corner needs no exp() call and no float. The tracker's multiply is widened
+ * and the output saturates once, like the rest of the shapers. */
+
+/* 2*pi scaled by 1e6, rounded down. */
+#define KR55_TWO_PI_SCALED ((int64_t)6283185LL)
+
+void kr55_dc_block_init(struct kr55_dc_block *dc, uint32_t cutoff_hz,
+                        uint32_t sample_rate)
+{
+    int64_t omega;
+
+    /* A DC-blocker corner only makes sense well below the Nyquist rate;
+     * clamp before the fixed-point conversion. */
+    if (cutoff_hz > sample_rate / 8u) {
+        cutoff_hz = sample_rate / 8u;
+    }
+    if (cutoff_hz == 0u) {
+        cutoff_hz = 1u;
+    }
+
+    /* omega = 2*pi*cutoff/sample_rate in Q30, keeping 20 fractional bits
+     * through the 1e6 scaling so a low corner like 20 Hz survives. */
+    omega = (KR55_TWO_PI_SCALED * (int64_t)cutoff_hz) << 20;
+    omega /= 1000000LL;
+    omega <<= 10;
+    omega /= (int64_t)sample_rate;
+
+    if (omega > (int64_t)KR55_Q30_ONE) {
+        omega = KR55_Q30_ONE;
+    }
+    dc->rate = (int32_t)omega;
+    dc->state = 0;
+}
+
+void kr55_dc_block_reset(struct kr55_dc_block *dc)
+{
+    dc->state = 0;
+}
+
+int32_t kr55_dc_block_process(struct kr55_dc_block *dc, int32_t sample_q31)
+{
+    int64_t diff = (int64_t)sample_q31 - (int64_t)dc->state;
+    int64_t step = (diff * (int64_t)dc->rate) >> 30;
+
+    if (step == 0) {
+        /* Whatever is left of the offset rounds away: engage the input
+         * directly so the output lands exactly at zero (the same snap the
+         * envelopes use to end their tails). */
+        dc->state = sample_q31;
+        return 0;
+    }
+
+    dc->state = kr55_sat_i64_to_i32((int64_t)dc->state + step);
+    return kr55_sat_i64_to_i32(diff - step);
 }

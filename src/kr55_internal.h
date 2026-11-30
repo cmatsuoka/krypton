@@ -306,6 +306,22 @@ int64_t kr55_softclip_q31(int64_t sample_q31);
  * project. */
 int32_t kr55_kick_saturate(int32_t sample_q31);
 
+/* DC blocker for the asymmetric shaper output. The kick saturator's x^2 term
+ * biases the waveform upward with a constant offset, so the kick voice passes
+ * its output through one of these at a ~20 Hz corner. The tracker state
+ * follows the input's low end through a one-pole low-pass whose corner is the
+ * configured cutoff; the output is the input with that component removed.
+ * New in this project. */
+struct kr55_dc_block {
+    int32_t rate;           /* Q30 one-pole rate of the DC tracker */
+    int32_t state;          /* Q31 tracked DC estimate */
+};
+
+void kr55_dc_block_init(struct kr55_dc_block *dc, uint32_t cutoff_hz,
+                        uint32_t sample_rate);
+void kr55_dc_block_reset(struct kr55_dc_block *dc);
+int32_t kr55_dc_block_process(struct kr55_dc_block *dc, int32_t sample_q31);
+
 /* One context. The shared buses live here; later phases add the voice and
  * sequencer state. */
 struct kr55_context_s {

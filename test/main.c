@@ -12,6 +12,8 @@
  *                       rejection
  *   --cowbell-src       confirm the Ring2 716/3826 sum/difference set
  *   --noise             confirm the red-noise 3-8 kHz band is not starved
+ *   --shaper            verify the soft clip, the kick saturator and the kick
+ *                       DC blocker
  *   --silence [path]    render silence, check it, and write a WAV file
  *
  * Exit status is 0 when every check passed, 1 otherwise.
@@ -788,6 +790,287 @@ static int command_body(void)
     return failures == 0 ? 0 : 1;
 }
 
+/* Waveshapers: the symmetric soft clip, the asymmetric kick saturator and the
+ * DC blocker that removes the saturator's offset from the kick path. */
+static int command_shaper(void)
+{
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const int64_t q31_one = 1LL << 31;
+    const int64_t rail = (int64_t)INT32_MAX * 10;
+
+    /* Symmetric soft clip. */
+    {
+        static const int64_t mags[] = {
+            0, 1, 1000, 1LL << 20, 1LL << 30, (1LL << 31) - 1,
+            3LL << 31, (3LL << 31) + 5000, 4LL << 31
+        };
+        int asymmetric = 0;
+        int nonmono = 0;
+        int64_t x;
+        int64_t y;
+        int64_t expected;
+        int64_t prev;
+        unsigned int i;
+
+        for (i = 0; i < sizeof(mags) / sizeof(mags[0]); i++) {
+            if (kr55_softclip_q31(mags[i]) != -kr55_softclip_q31(-mags[i])) {
+                asymmetric = 1;
+            }
+        }
+        if (asymmetric != 0) {
+            fail("the soft clip is not symmetric");
+        } else {
+            ok("the soft clip is symmetric about zero");
+        }
+
+        /* The last few values below 3.0 must still round to the positive and
+         * negative rails: the internal |x|/3 reaches 2^31 there and must not
+         * be narrowed into a signed int. */
+        if ((kr55_softclip_q31((3LL << 31) + 5000) != rail) ||
+            (kr55_softclip_q31((3LL << 31) - 1) != rail) ||
+            (kr55_softclip_q31((3LL << 31) - 4) != rail) ||
+            (kr55_softclip_q31(-((3LL << 31) - 1)) != -rail) ||
+            (kr55_softclip_q31(-((3LL << 31) - 4)) != -rail) ||
+            (kr55_softclip_q31(rail) != rail) ||
+            (kr55_softclip_q31(0) != 0)) {
+            fail("the soft clip does not hit its +/-10 rails cleanly");
+        } else {
+            ok("the soft clip saturates at +/-10 beyond +/-3 and passes zero");
+        }
+
+        /* The curve spans [-3, 3] -> [-10, 10], so its small-signal slope is
+         * about 10: at 1/32 of full scale the output must still be linear
+         * within a couple of percent. */
+        expected = 10 * (q31_one / 32);
+        y = kr55_softclip_q31(q31_one / 32);
+        if ((y < expected - expected / 50) || (y > expected + expected / 50)) {
+            fail("the soft clip small-signal slope is not 10");
+        } else {
+            ok("the soft clip is linear with slope 10 below the knee");
+        }
+
+        prev = kr55_softclip_q31(-(4LL << 31));
+        for (x = -(4LL << 31) + (1LL << 23); x <= (4LL << 31);
+             x += (1LL << 23)) {
+            y = kr55_softclip_q31(x);
+            if (y < prev) {
+                nonmono = 1;
+            }
+            prev = y;
+        }
+        if (nonmono != 0) {
+            fail("the soft clip is not monotonic");
+        } else {
+            ok("the soft clip is monotonic across and beyond its range");
+        }
+
+        /* Knee-deep at 1.5: well below the linear 10x, nowhere near the
+         * rail. */
+        x = (3LL << 31) / 2;
+        y = kr55_softclip_q31(x);
+        if ((y >= 7 * x) || (y <= 5 * x)) {
+            fail("the soft clip knee does not compress");
+        } else {
+            ok("the soft clip compresses inside its knee");
+        }
+    }
+
+    /* Asymmetric kick saturator. */
+    {
+        /* 50 Hz over 8820 samples is exactly 10 periods at 44.1 kHz, so the
+         * sine's own average is zero and the DC measured here is the
+         * saturator's offset alone. */
+        const size_t n = 8820u;
+        const double freq = 50.0;
+        double *yd = (double *)malloc(n * sizeof(double));
+        int64_t sum = 0;
+        int32_t ymax = INT32_MIN;
+        int32_t ymin = INT32_MAX;
+        double mean;
+        double magf;
+        double mag2f;
+        double ratio;
+        size_t i;
+
+        if (yd == 0) {
+            printf("FAIL: out of memory\n");
+            failures++;
+            return failures == 0 ? 0 : 1;
+        }
+
+        if (kr55_kick_saturate(INT32_MAX) != INT32_MAX) {
+            fail("the kick saturator does not clip the positive rail");
+        } else {
+            ok("the kick saturator clips the positive rail");
+        }
+
+        {
+            int32_t neg = kr55_kick_saturate(INT32_MIN);
+
+            if ((neg < (int32_t)((int64_t)INT32_MIN + 240000000LL)) ||
+                (neg > (int32_t)((int64_t)INT32_MIN + 300000000LL))) {
+                fail("the kick saturator clips the negative rail like the "
+                     "positive one");
+            } else {
+                ok("the kick saturator only biases the negative rail upward");
+            }
+        }
+
+        /* Half-scale sine: the even term adds a DC offset of about 3.1 % of
+         * full scale (0.126 * 0.5^2 / 2) and a second harmonic of the same
+         * relative size (measured kick: ~6 % at full scale). */
+        for (i = 0; i < n; i++) {
+            int32_t xi = (int32_t)(0.5 * 2147483647.0 *
+                sin(2.0 * TEST_PI * freq * (double)i / (double)fs));
+
+            xi = kr55_kick_saturate(xi);
+            yd[i] = q31_to_double(xi);
+            sum += xi;
+        }
+        mean = (double)sum / (double)n;
+        printf("kick saturator DC offset: %.0f of full scale\n", mean);
+        if ((mean < 25000000.0) || (mean > 43000000.0)) {
+            fail("the kick saturator DC offset is out of range");
+        } else {
+            ok("the kick saturator adds the expected DC offset");
+        }
+
+        magf = bin_magnitude(yd, n, freq, (double)fs);
+        mag2f = bin_magnitude(yd, n, 2.0 * freq, (double)fs);
+        ratio = (magf > 0.0) ? (mag2f / magf) : 0.0;
+        printf("kick saturator 2nd harmonic: %.4f of the fundamental\n",
+               ratio);
+        if ((ratio < 0.025) || (ratio > 0.040)) {
+            fail("the kick saturator second harmonic is out of range");
+        } else {
+            ok("the kick saturator adds the asymmetric second harmonic");
+        }
+
+        /* Full-scale drive: positive peaks clip, negative peaks survive
+         * (biased up). This asymmetry is what the 2nd harmonic comes from. */
+        ymax = INT32_MIN;
+        ymin = INT32_MAX;
+        for (i = 0; i < n; i++) {
+            int32_t xi = (int32_t)(0.999 * 2147483647.0 *
+                sin(2.0 * TEST_PI * freq * (double)i / (double)fs));
+            int32_t yi = kr55_kick_saturate(xi);
+
+            if (yi > ymax) {
+                ymax = yi;
+            }
+            if (yi < ymin) {
+                ymin = yi;
+            }
+        }
+        if ((ymax != INT32_MAX) || (ymin < (int32_t)-1950000000) ||
+            (ymin > (int32_t)-1800000000)) {
+            printf("FAIL: full-scale peaks: max %d, min %d\n", ymax, ymin);
+            failures++;
+        } else {
+            ok("the kick saturator clips positive peaks, passes negative");
+        }
+
+        free(yd);
+    }
+
+    /* DC blocker. */
+    {
+        struct kr55_dc_block dc;
+        /* 8820 samples hold an exact number of periods of both test tones
+         * (11 of 55 Hz, 10 of 50 Hz), so the tones carry no mean of their
+         * own and the DC measured here is the blocker's residual alone. */
+        const size_t n = 8820u;
+        double *yd = (double *)malloc(n * sizeof(double));
+        int64_t sum_sat = 0;
+        int64_t sum_block = 0;
+        double mean_sat;
+        double mean_block;
+        double mag;
+        int exact = 1;
+        long n_block = 0;
+        long k;
+        size_t i;
+
+        if (yd == 0) {
+            printf("FAIL: out of memory\n");
+            failures++;
+            return failures == 0 ? 0 : 1;
+        }
+
+        /* Constant input: the tracker converges and the tail of the render
+         * is exactly zero. */
+        kr55_dc_block_init(&dc, 20u, fs);
+        for (k = 0; k < 20000; k++) {
+            int32_t out = kr55_dc_block_process(&dc, 1000000000);
+
+            if ((k >= 19000) && (out != 0)) {
+                exact = 0;
+            }
+        }
+        if (exact == 0) {
+            fail("the DC blocker does not settle to exactly zero");
+        } else {
+            ok("the DC blocker settles a constant offset to exactly zero");
+        }
+
+        /* A 55 Hz body tone passes with only the small loss the 20 Hz
+         * corner costs (~6 % in magnitude). */
+        kr55_dc_block_reset(&dc);
+        for (k = 0; k < 4000; k++) {
+            (void)kr55_dc_block_process(&dc, (int32_t)(
+                0.5 * 2147483647.0 *
+                sin(2.0 * TEST_PI * 55.0 * (double)k / (double)fs)));
+        }
+        for (i = 0; i < n; i++) {
+            double phase = 2.0 * TEST_PI * 55.0 * (double)(4000L + (long)i)
+                           / (double)fs;
+
+            yd[i] = q31_to_double(kr55_dc_block_process(&dc,
+                (int32_t)(0.5 * 2147483647.0 * sin(phase))));
+        }
+        mag = bin_magnitude(yd, n, 55.0, (double)fs);
+        printf("DC blocker 55 Hz magnitude: %.4f (input 0.250)\n", mag);
+        if ((mag < 0.19) || (mag > 0.27)) {
+            fail("the DC blocker loss at 55 Hz is out of range");
+        } else {
+            ok("the DC blocker passes the kick body tone");
+        }
+
+        /* The kick path: the saturator's offset must disappear after the
+         * blocker. Render 6 periods to settle (15 time constants), then
+         * average a further 10 whole periods. */
+        kr55_dc_block_reset(&dc);
+        for (k = 0; k < 5292L + 8820L; k++) {
+            int32_t xi = (int32_t)(0.999 * 2147483647.0 *
+                sin(2.0 * TEST_PI * 50.0 * (double)k / (double)fs));
+            int32_t yi = kr55_kick_saturate(xi);
+
+            sum_sat += yi;
+            yi = kr55_dc_block_process(&dc, yi);
+            if (k >= 5292L) {
+                sum_block += yi;
+                n_block++;
+            }
+        }
+        mean_sat = (double)sum_sat / (double)(5292L + 8820L);
+        mean_block = (double)sum_block / (double)n_block;
+        printf("kick path DC: saturator %.0f, blocked %.0f\n",
+               mean_sat, mean_block);
+        if (mean_sat < 100000000.0) {
+            fail("the kick saturator did not produce its offset here");
+        } else if ((mean_block > mean_sat / 10.0) ||
+                   (mean_block < -mean_sat / 10.0)) {
+            fail("the DC blocker leaves most of the saturator offset");
+        } else {
+            ok("the DC blocker removes the kick saturator offset");
+        }
+
+        free(yd);
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
 static int command_silence(const char *path)
 {
     krypton_context ctx = krypton_create_context(KRYPTON_DEFAULT_SAMPLE_RATE);
@@ -844,6 +1127,8 @@ static void usage(const char *program)
            "                     rejection\n"
            "  --cowbell-src      confirm the Ring2 716/3826 sum/difference set\n"
            "  --noise            confirm the red-noise 3-8 kHz band is not starved\n"
+           "  --shaper           verify the soft clip, the kick saturator and\n"
+           "                     the kick DC blocker\n"
            "  --env              verify the two-stage envelope against its model\n"
            "  --gate             verify the end gate opens, closes and idles\n"
            "  --body             verify the swept body model and the resonator\n"
@@ -881,6 +1166,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(command, "--noise") == 0) {
         return command_noise();
+    }
+    if (strcmp(command, "--shaper") == 0) {
+        return command_shaper();
     }
     if (strcmp(command, "--env") == 0) {
         return command_env();
