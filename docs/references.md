@@ -1,0 +1,47 @@
+# References
+
+## Owner's manuals and official documentation
+
+- **Korg KR-55 Owner's Manual** - download page:
+  <https://www.korg.com/us/support/download/product/1/397/>. Primary
+  source for panel layout and operation: rhythm and variation selection,
+  Start/Stop, tempo, volume and the fill-in/break controls.
+
+## Analysis articles
+
+- **Tom Wiltshire, "Analogue Drums: Korg KR-55"** (Electric Druid, 2024) -
+  <https://electricdruid.net/analogue-drums-korg-kr-55/>. Detailed
+  reverse-engineering analysis: ROM pattern storage and address generation, the
+  diode matrices and 4052 instrument multiplexing, the true 80-pattern count,
+  and the noise/ring generators and per-voice circuits (bass drum, snare,
+  cymbal, hi-hats, congas/toms, rimshot, claves, cowbell). Its address/bit model
+  is used to decode the ROM image below and to cross-check this project's
+  rhythm chart.
+
+## ROM images
+
+- **Korg KR-55 mask-ROM image** (2 KB, `uPD2316EC-608`). Used as an
+  independent check on the owner's-manual rhythm chart: the decoded steps
+  reproduce the group ordering implied by the `a`/`b`/`c` diode matrix and
+  confirm the 48 main rhythm patterns. The decoding scheme and group mapping are
+  summarised in `docs/rhythms.md`.
+
+## Service manuals and schematics
+
+- **Korg KR-55 Service Schematics** -
+  <https://www.electricdruid.net/documents/KR55ServiceSchematic.pdf>.
+  System block diagram (tempo oscillator, memory, tone i generator,
+  amplifier, intro/fill-in and 9-key control); `KLM-198` logic circuit
+  diagrams (instrument select, trigger matrix); Voice circuits -
+  Metallic/Noise, Bass Drum, Snare Drum, Rimshot/Claves/Cowbell,
+  Conga/Tom and Cymbal/Hi-Hat; Signal mixer. Provides information for
+  voice topologies, component values and the summing network used by
+  the synthesis model.
+
+## Sample sets
+
+- **Korg Rhythm 55 preset beatbox sample set** -
+  Mono, normalized, 44.1 kHz WAV one-shots of the ten factory voices
+  (kick, snare, open and closed hi-hat, cowbell, tom, cymbal, claves,
+  rimshot and conga), used for the voice measurements and the A/B
+  validation. Collected by **Ed Vargo, October 1995**.

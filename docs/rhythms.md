@@ -1,0 +1,725 @@
+# Rhythm patterns
+
+Rhythm and intro/fill-in patterns decoded from the KR-55 mask-ROM. The ROM is
+the authoritative source: every step below is the exact trigger data stored in
+the machine. There is no accent or volume field in the ROM, so all hits in a
+column play at the same level; loudness is set only by the panel's six volume
+groups and the master volume.
+
+`O` is a hit and `-` is a rest. 4/4 rhythms are two measures on a
+sixteenth-note grid (32 steps), 3/4 rhythms are 24 steps, and the 5/4 rhythms
+are a single 20-step measure. Intro and fill-in patterns are one measure (16
+steps) unless noted.
+
+Sections are in **front-panel order** (buttons 1–16). Each group's three
+patterns are the A/B/C variations selected by the panel variation buttons.
+
+## Voice codes
+
+| Code | Voice | Code | Voice |
+|---|---|---|---|
+| BD | Bass Drum | SD | Snare Drum |
+| HH1 | Hi-Hat 1 | HH2 | Hi-Hat 2 |
+| CY | Cymbal | RS | Rim-Shot |
+| LC | Low Conga | HC | High Conga |
+| CL | Claves | CB | Cow Bell |
+| BT | Bass Tom | TT | Tom-Tom |
+
+## ROM layout
+
+The ROM stores one byte per step, addressed by `step + 32·group + 512·bank`,
+with active-low data (`0` fires a voice). The step counter counts down, so
+musical step `p` is address `31 − p`. Variation banks map to the three panel
+variations; bank 0 holds the intro and fill-in. Bits 0–5 are Bass Drum, Snare,
+Cymbal, Hi-Hat 1, Hi-Hat 2 and Low Conga/Bass Tom. Bits 6–7 are multiplexed to
+High Conga/Tom, Rim-Shot, Cow Bell and Claves according to each group's
+instrument-select lines. All columns play at the same level; there is no
+accent track.
+
+
+## Waltz (panel 1)
+
+*3/4*
+
+### Waltz
+
+```
+BD  O---------------O-------
+SD  ----O-------O-------O---
+CY  O---O-------O---O---O---
+```
+
+### Jazz Waltz
+
+```
+BD  O---------------O-------
+SD  ----O-------O-----O-----
+CY  O---O--O----O---O---O--O
+```
+
+### Rock Waltz
+
+```
+BD  O---------------O-------
+SD  ----O-------O-------O---
+CY  O-----------------------
+HH1 O-O-O-O-----O-O-O-O-O-O-
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O-------O-O- O---O-------O---
+SD  O-O-O-O-----O-O- --O-----------O-
+BT  ------O--------- ------------OOOO
+TT  --O------------- ----OOOO--------
+```
+
+
+## Ballad (panel 2)
+
+*4/4*
+
+### Ballad 1
+
+```
+BD  O-------------O-O-------------O-
+SD  ------O---------------O---------
+CY  O-O-O-O-----O-O-O-OOO-O-----O-O-
+```
+
+### Ballad 2
+
+```
+BD  O-------------O-O-------------O-
+SD  ------O---------------O---------
+HH1 O-O-O-O-----O-O-O-OOO-O-----O-O-
+```
+
+### Ballad 3
+
+```
+BD  O-------------O-O-------------O-
+HH1 O-O-O-O-----O-O-O-O-O-O-----O-O-
+RS  ------O---------------O---------
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O-------------O- O-------------O-
+SD  --OOO-O-----O-O- O-O-O-O-----O-O-
+HH1 O-O-O-O-----O-O- O-O-O-O-----O-O-
+BT  ------O-----O-O- ------O-----O-O-
+TT  --OOO----------- O-O-O-----------
+```
+
+
+## 5/4 Beat (panel 3)
+
+*5/4*
+
+### 5/4 Beat 1
+
+```
+BD  O-----------O-------
+SD  ----O---O-------O---
+CY  O---O--OO---O---O---
+```
+
+### 5/4 Beat 2
+
+```
+BD  O-----O-----O---O---
+CY  O-----O-----O---O---
+HH1 O-O-O-O-O-O-O-O-O-O-
+LC  --O-----O-----------
+HC  ----O-O-------O-OOOO
+RS  O-----O-----O---O---
+```
+
+### 5/4 Beat 3
+
+```
+BD  O-----O-----O---O---
+SD  ------O-----O---O---
+HH1 O-O-O-O-O-O-OOOOOOOO
+HH2 --------------O---O-
+```
+
+### Intro / Fill-in
+
+The 5/4 intro and fill-in are the same 20-step pattern.
+
+```
+BD  O---O---O---O---O---
+SD  ------------OOOO----
+HH1 O-O-O-O-O-O-O-O-O-O-
+HH2 --O---O---O---O---O-
+LC  ----------------OOOO
+HC  --------------OOOO--
+```
+
+
+## Mambo/Rumba/Beguine (panel 4)
+
+*4/4*
+
+### Mambo
+
+```
+BD  O-----O-O---O---O-----O-O---O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+LC  ------------O-O-------O-----O-O-
+HC  ----O-----O---------O-----O-----
+CL  O---O---O---O---O---O-O-O---O-O-
+```
+
+### Rumba
+
+```
+BD  O-------O---O---O-------O---O---
+HH1 O-OOO-O-O-O-O-O-O-OOO-O-O-O-O-O-
+LC  ------------O-O-------------O-O-
+HC  O-----O-O-------O-----O-O-----O-
+CL  O-----O-----O-------O---O-------
+```
+
+### Beguine
+
+```
+BD  O-------O---O---O-------O---O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+LC  O-------O---O---O-------O---O---
+HC  --O---O---O---O---O---O---O---O-
+CL  O-----O-----O-------O---O-------
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O-------OO-OO-O- O--O--O-O--O--O-
+SD  --------O---O-O- O--O--O-O--O--O-
+CY  --------OO-OO-O- --------O--O--O-
+HH1 O-O-O-O-OO-OO-O- ----------------
+LC  ------O-O---O-O- -----------O--O-
+HC  --------OO-OO--- --------O--O----
+CL  --------O---O--- ----------------
+```
+
+
+## Pops group (panel 5)
+
+*4/4*
+
+### Pops 1
+
+```
+BD  O-----O-O-------O-O---O-O-----O-
+CY  O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+RS  ----O-------O-------O-------O---
+```
+
+### Pops 2
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+RS  ----O-------O-------O-------O---
+```
+
+### Pops 3
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+SD  ----O-------O-------O-------O---
+HH1 O-OOO-OOO-OOO-OOO-OOO-OOO-OOOOO-
+HH2 ------------------------------O-
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  --------O---O--- O-----O-O-----O-
+SD  ------------OOOO ----O-------O---
+HH1 --------OOO-O--- O-O-O-O-O-O-O-O-
+HH2 ----------O----- ----------------
+BT  ---------------- ----------O-O---
+RS  O---O---O------- ----------------
+```
+
+
+## Rock 4/5/6 (panel 6)
+
+*4/4*
+
+### Rock 4
+
+```
+BD  O--O------O-----O-OO------O---O-
+SD  ----O-------O-------O-------O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+HH2 ------------------------------O-
+```
+
+### Rock 5
+
+```
+BD  O------OO-O-----O-O---O---O---O-
+SD  ----O-------O-------O-------O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+```
+
+### Rock 6
+
+```
+BD  O-----O-O--O--O-O-----O-O-O---O-
+SD  ----O-------O-------O-------O---
+HH1 O-O---O---O---O---O---O---O-O-O-
+HH2 --------------------------O---O-
+CB  O---O---O---O---O---O---O---O---
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O---O---OOOO O---O---O---OOOO
+SD  OO-O----OO-O--O- OOOO----------O-
+HH1 ---------------- O-O-O-O-O-O-O-O-
+HH2 ---------------- --O---O---O---O-
+BT  --------OO--O--O --------OOOO----
+TT  ----OO-O-------- ----OOOO--------
+```
+
+
+## Rock 10/11/12 (panel 7)
+
+*4/4*
+
+### Rock 10
+
+```
+BD  O---------O---O---O---O---O---O-
+SD  ----O-------O-------O-------O---
+CY  O---O---O---O---O---O---O---O---
+HH1 O-----------------------------O-
+HH2 ------------------------------O-
+```
+
+### Rock 11
+
+```
+BD  O-------O-O-------O---O---O---O-
+SD  ----O-------O-------O-------O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+HH2 --O---O---O---O---O---O---O---O-
+```
+
+### Rock 12
+
+```
+BD  O-------O-O-----O-------O-O---O-
+SD  ----O-------O-------O-------O---
+HH1 O-OOO-OOO-OOO-OOO-OOO-OOOO-OOO-O
+HH2 -------------------------O---O--
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O---O---O--- O---O---O---O---
+SD  ------------OO-- ----OO-O-O--OO--
+HH1 ----------O-O--- O-O-O-O-O-O-O-O-
+HH2 ----------O----- --O---O---O---O-
+BT  --------------OO ----------OO--OO
+```
+
+
+## Disco 4/5/6 (panel 8)
+
+*4/4*
+
+### Disco 4
+
+```
+BD  O--O--O---O---O-O--O--O-OO--OO--
+SD  ----O-------O-------O-------O---
+HH1 OOOOOOOOOOOOOOOOOOOOOOOOOO-OOO-O
+HH2 -------------------------O---O--
+```
+
+### Disco 5
+
+```
+BD  O--O----O-OO---OO--O----O-OO-O-O
+SD  ----O-------O-------O-------O---
+HH1 O-OOO-OOO-OOO-OOO-OOO-OOOO-OOO-O
+HH2 -------------------------O---O--
+```
+
+### Disco 6
+
+```
+BD  O---O---O---O---O---O---O----O-O
+SD  ----O-------O-------O-------O---
+HH1 OOO-OOO-OOO-OOO-OOO-OOO-OOO-OOO-
+HH2 --O---O---O---O---O---O---O---O-
+BT  -------------O---------------O--
+CB  O---O---O---O---O---O---O---O--O
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O---O--OO--O O---O---O---O--O
+SD  --------O---O-OO OO--OO--OO--O-OO
+CY  ---------------- --O---O---O-----
+BT  ---------------- ------------O-OO
+TT  ---------------- --------OO------
+```
+
+
+## Fox Trot/Shuffle/March (panel 9)
+
+*4/4*
+
+### Fox Trot 1
+
+```
+BD  O---O---O---O---O---O---O-----O-
+SD  --O---O---O---O---O---O---OOO-O-
+```
+
+### Shuffle 2
+
+```
+BD  O---O---O---O---O---O---O---O---
+SD  ----O-------O-------O-------O---
+HH1 O--OO--OO--OO--OO--OO--OO--OO--O
+```
+
+### March 3
+
+```
+BD  O---O---O---O---O---O---O---O---
+SD  --O---O---O---O---O---O---O---O-
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O---O---O--- O---O-----O-O---
+SD  O---O--OO-O-O-O- O-O-OOOO--O-O---
+```
+
+
+## Swing (panel 10)
+
+*4/4*
+
+### Swing 1
+
+```
+BD  O-------O-------O-------O-------
+SD  ----O-------O-------O-------O---
+CY  O---O-O-O---O-O-O---O-O-O---O-O-
+```
+
+### Swing 2
+
+```
+BD  O---O---O---O---O---O---O---O---
+CY  O---O-O-O---O-O-O---O-O-O---O-O-
+LC  ------------O-O-------------O-O-
+RS  ----O---------------O-----------
+```
+
+### Swing 3
+
+```
+BD  O---O---O---O---O---O---O---O---
+CY  O-------O-------O-------O-------
+HH1 O---O-O-O---O-O-O---O-O-O---O-O-
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  ---------------- O---O---O---O---
+SD  ------------O--- -O--O-O--OO--OO-
+CY  --------------O- O---O-O-O---O-O-
+LC  ---------------- -------------OO-
+RS  O---O---O---O--- ----------------
+```
+
+
+## Bossanova (panel 11)
+
+*4/4*
+
+### Bossanova 1
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+RS  O-----O-----O-------O-----O-----
+```
+
+### Bossanova 2
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+RS  O---O---O-O---O---O---O---O-O---
+```
+
+### Bossanova 3
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-OOO-OOO-
+HH2 -------------------------O---O--
+LC  ------------O-O-------------O-O-
+RS  O--O--O---O--O--O--O--O---O--O--
+CB  O---O---O---O---O---O---O---O---
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O-------------O- O-----O-O-O-O-O-
+SD  ---------------- ----O-----O-O---
+HH1 ---------------- O-O-O-O-O-O-O-O-
+HH2 ---------------- --------------O-
+LC  --------------O- ----------O-O---
+RS  O---O---O-O---O- ----O-----O-O---
+```
+
+
+## Cha-Cha/Samba/Afro (panel 12)
+
+*4/4*
+
+### Cha-Cha
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+CY  O---O---O---O---O---O---O---O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+LC  ------------O-O-------------O-O-
+CB  O---O-O-O---O-O-O---O-O-O---O-O-
+```
+
+### Samba
+
+```
+BD  O-----O-O-----O-O-----O-O---O-O-
+CY  ----O-------------O-------------
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+LC  ------O-----O-O-------O-----O-O-
+RS  ----O-------O-----O---------O---
+CB  O---O---O-O---O---O---O-O-O-O---
+```
+
+### Afro
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+SD  O-----O-O-----O---O---O-O-------
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+LC  --------O-O-------------O-O-----
+RS  O---O-------O-----O---O-----O-O-
+CB  O---O---O---------O---O-O-O-O---
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O---O---O-O- O-----O-O---O-O-
+SD  ---------------- --O-O-O-O-------
+HH1 ---------------- O-O-O-O-O-O-O-O-
+LC  O---O---O---O--- ----------O-O-O-
+RS  O---O---O---O--- ----------------
+CB  O---O---O---O--- O---O---O-O-O---
+```
+
+
+## Enka/Tango/Habanera (panel 13)
+
+*4/4*
+
+### Enka
+
+```
+BD  O-----O-O---O---O-----O-O---O---
+HH1 O-OOO-O-O-O-O-O-O-OOO-O-O-O-O-O-
+```
+
+### Tango
+
+```
+BD  O---O---O---O-O-O---O---O---O-O-
+SD  --------------O---------------O-
+HH1 O---O---O---O-O-O---O---O---O-O-
+```
+
+### Habanera
+
+```
+BD  O-----O-O---O---O-O---O-O---O---
+SD  ------------O---------------O---
+HH1 O-----O-O---O---O-O---O-O---O---
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O--OO-O-O-O- O---O---O---O---
+SD  O---O--OO-O-O-O- --OO--OO--O-O-O-
+CY  O---O--OO-O-O-O- ----------------
+HH1 O---O--OO-O-O-O- --OO--OO--O-O-O-
+```
+
+
+## Rock 1/2/3 (panel 14)
+
+*4/4*
+
+### Rock 1
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+SD  ----O-------O-------O-------O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+```
+
+### Rock 2
+
+```
+BD  O-----O-O-----O-O-----O-O-----O-
+SD  ----O-O-----O-------O-O-----O---
+CY  O-OOO-O-O-O-O-O-O-OOO-O-O-O-O-O-
+```
+
+### Rock 3
+
+```
+BD  O---O---O-O---O-O---O---O-O---O-
+SD  ----O-------O-------O-------O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+HH2 --O---O---O---O---O---O---O---O-
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O---O---O--- O-----O-O-----O-
+SD  ------------O-OO ----O---O-O-OO-O
+HH1 ---------------- O-O-O-O-O-O-O-O-
+HH2 ---------------- --O---O---O---O-
+BT  ----------O----- ----------------
+TT  --------OO------ ----------------
+```
+
+
+## Rock 7/8/9 (panel 15)
+
+*4/4*
+
+### Rock 7
+
+```
+BD  O------OO-O----OO------OO-OO-O-O
+SD  ----O-------O-------O-------O---
+HH1 OOOOOOOOOOOOOOOOOOOOOOOOOO-OOO-O
+HH2 -------------------------O---O--
+```
+
+### Rock 8
+
+```
+BD  O--OO---O--O-O--O--OO---O--O-O-O
+SD  ----O-------O-------O-------O---
+CY  --O---O---O---O---O---O---O---O-
+HH1 O---O---O---O---O---O---O---O---
+```
+
+### Rock 9
+
+```
+BD  O--OO---O--OO--OO--OO---O--OO--O
+SD  ----O-------O-------O-------O---
+HH1 OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO
+HH2 --O---O---O---O---O---O---O---O-
+BT  ------------OO--------------OO--
+CB  O---O---O---O---O---O---O--O-OO-
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O---O---O--- O---O---O---O---
+SD  OO----------O-OO OO--OO--OO--OOOO
+HH1 OOO-OOO-OOO-OOO- O-O-O-O-O-O-O-O-
+HH2 --O---O---O---O- --O---O---O---O-
+BT  --------OO------ --O---O---O-----
+TT  ----OO---------- ----------------
+```
+
+
+## Disco 1/2/3 (panel 16)
+
+*4/4*
+
+### Disco 1
+
+```
+BD  O---O---O---O---O---O---O---O---
+SD  ----O-------O-------O-------O---
+HH1 OOOOOOOOOOOOOOO-OOOOOOOOOOOOOOO-
+HH2 --------------O---------------O-
+```
+
+### Disco 2
+
+```
+BD  O---O---O---O---O---O---O---O---
+SD  ----O-------O-------O-------O---
+HH1 OOO-OOO-OOO-OOO-OOO-OOO-OOO-OOO-
+HH2 --O---O---O---O---O---O---O---O-
+```
+
+### Disco 3
+
+```
+BD  O---O---O---O---O---O---O---O---
+SD  ----O-------O-------O-------O---
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-
+```
+
+### Intro / Fill-in
+
+```
+    INTRO            FILL-IN
+BD  O---O---O---O--- O---O---O---O---
+SD  --------OOO-O-OO ----O--OO--O--O-
+HH1 ---------------- O-O-O-O-O-O-O-O-
+HH2 ---------------- --O---O---O---O-
+BT  ------O--------- ---------O--OO-O
+TT  --O---O--------- -----O----------
+```
