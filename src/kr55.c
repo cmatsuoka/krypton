@@ -5,9 +5,10 @@
  * bounded buffer clear. The internal symbols use the kr55_ prefix; the
  * host-visible entry points use krypton_.
  *
- * The renderer is still silent: the shared Ring1/Ring2/noise buses are part of
- * the context now, and the voices and sequencer that consume them arrive in
- * later phases. krypton_process() already has its final signature.
+ * The shared Ring1/Ring2/noise buses and the bass-drum and snare voices are
+ * part of the context now; the remaining voices and the sequencer arrive in
+ * later phases. krypton_process() already has its final signature and sums
+ * the active voices into both output channels.
  */
 
 #include <stdlib.h>
@@ -50,6 +51,7 @@ void kr55_init(struct kr55_context_s *ctx, uint32_t sample_rate)
     }
     ctx->sample_rate = sample_rate;
     kr55_buses_init(&ctx->buses, sample_rate);
+    kr55_voice_init_all(ctx);
 }
 
 krypton_context krypton_create_context(uint32_t sample_rate)
@@ -84,6 +86,7 @@ void krypton_set_sample_rate(krypton_context handle, uint32_t sample_rate)
     }
     ctx->sample_rate = sample_rate;
     kr55_buses_init(&ctx->buses, sample_rate);
+    kr55_voice_init_all(ctx);
 }
 
 void krypton_reset(krypton_context handle)
@@ -102,17 +105,60 @@ void krypton_reset(krypton_context handle)
 void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+    size_t i;
+    unsigned int v;
 
     if (frames == 0u) {
         return;
     }
 
-    /* Phase 1 has no voices yet. A null context or a null buffer writes
-     * silence, so the caller can render unconditionally. */
-    (void)ctx;
+    /* A null context or a null buffer writes silence, so the caller can render
+     * unconditionally. */
     if (stereo_out == 0) {
         return;
     }
+    if (ctx == 0) {
+        clear_stereo(stereo_out, frames);
+        return;
+    }
 
-    clear_stereo(stereo_out, frames);
+    /* The engine is mono: the voices sum into one bus and the same value is
+     * written to both channels. The group and master gains arrive with the
+     * mixer; this is the flat sum they will replace. */
+    for (i = 0u; i < frames; i++) {
+        struct kr55_bus_frame bus;
+        int64_t mix = 0;
+        int32_t mono;
+        int16_t sample;
+
+        kr55_buses_process(&ctx->buses, &bus);
+
+        for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+            mix += (int64_t)kr55_voice_process(&ctx->voices[v], &bus);
+        }
+
+        mono = kr55_sat_i64_to_i32(mix);
+        sample = (int16_t)kr55_q31_to_q15(mono);
+        stereo_out[i * 2u] = sample;
+        stereo_out[i * 2u + 1u] = sample;
+    }
+}
+
+void krypton_trigger(krypton_context handle, krypton_instr instr,
+                     uint8_t velocity)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    /* The KR-55 has no velocity control: the voice keys off the leading edge
+     * and the argument is accepted for API symmetry only. */
+    (void)velocity;
+
+    if (ctx == 0) {
+        return;
+    }
+    if (((int)instr < 0) || (instr >= KRYPTON_INSTR_COUNT)) {
+        return;
+    }
+
+    kr55_voice_trigger(&ctx->voices[instr]);
 }

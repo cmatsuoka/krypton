@@ -548,6 +548,7 @@ static int command_env(void)
     long n;
 
     kr55_env2_set_times(&env, 25000u, 100000u, half, half, fs);
+    kr55_env2_set_attack(&env, 0u, fs);
     kr55_env2_trigger(&env);
 
     for (n = 0; n < (long)fs; n++) {
@@ -699,7 +700,7 @@ static int command_body(void)
     int nonzero = 0;
 
     kr55_body_init(&body, f_start, f_end, pitch_us, 25000u, 100000u,
-                   half, half, fs);
+                   half, half, 0u, fs);
     kr55_body_trigger(&body);
 
     for (n = 0; n < sweep_frames; n++) {
@@ -980,8 +981,8 @@ static int command_shaper(void)
         {
             int32_t neg = kr55_kick_saturate(INT32_MIN);
 
-            if ((neg < (int32_t)((int64_t)INT32_MIN + 240000000LL)) ||
-                (neg > (int32_t)((int64_t)INT32_MIN + 300000000LL))) {
+            if ((neg < (int32_t)((int64_t)INT32_MIN + 395000000LL)) ||
+                (neg > (int32_t)((int64_t)INT32_MIN + 445000000LL))) {
                 fail("the kick saturator clips the negative rail like the "
                      "positive one");
             } else {
@@ -1002,7 +1003,7 @@ static int command_shaper(void)
         }
         mean = (double)sum / (double)n;
         printf("kick saturator DC offset: %.0f of full scale\n", mean);
-        if ((mean < 25000000.0) || (mean > 43000000.0)) {
+        if ((mean < 46000000.0) || (mean > 59000000.0)) {
             fail("the kick saturator DC offset is out of range");
         } else {
             ok("the kick saturator adds the expected DC offset");
@@ -1013,7 +1014,7 @@ static int command_shaper(void)
         ratio = (magf > 0.0) ? (mag2f / magf) : 0.0;
         printf("kick saturator 2nd harmonic: %.4f of the fundamental\n",
                ratio);
-        if ((ratio < 0.025) || (ratio > 0.040)) {
+        if ((ratio < 0.040) || (ratio > 0.058)) {
             fail("the kick saturator second harmonic is out of range");
         } else {
             ok("the kick saturator adds the asymmetric second harmonic");
@@ -1035,8 +1036,8 @@ static int command_shaper(void)
                 ymin = yi;
             }
         }
-        if ((ymax != INT32_MAX) || (ymin < (int32_t)-1950000000) ||
-            (ymin > (int32_t)-1800000000)) {
+        if ((ymax != INT32_MAX) || (ymin < (int32_t)-1750000000) ||
+            (ymin > (int32_t)-1650000000)) {
             printf("FAIL: full-scale peaks: max %d, min %d\n", ymax, ymin);
             failures++;
         } else {
@@ -1144,6 +1145,266 @@ static int command_shaper(void)
     return failures == 0 ? 0 : 1;
 }
 
+/* RMS of one 2 ms analysis window of the left channel, in [-1, 1]. */
+static double voice_window_rms(const int16_t *buf, size_t start, size_t len)
+{
+    double sum = 0.0;
+    size_t i;
+
+    for (i = 0u; i < len; i++) {
+        double x = (double)buf[(start + i) * 2u] / 32768.0;
+
+        sum += x * x;
+    }
+    return sqrt(sum / (double)len);
+}
+
+/* Peak, T20, T40 and audible duration of a rendered one-shot, measured on an
+ * RMS envelope of the requested window. The kick needs a window spanning
+ * roughly a period of its 54 Hz body, so it uses 5 ms; the broadband snare
+ * uses the 2 ms window of the reference analysis. Times are in milliseconds;
+ * T20/T40 are -1 when the render never crosses that level. */
+static void voice_envelope_marks(const int16_t *buf, size_t frames,
+                                 uint32_t fs, unsigned int window_ms,
+                                 double *peak, long *t20,
+                                 long *t40, long *duration)
+{
+    size_t win = (size_t)fs * window_ms / 1000u;
+    size_t windows;
+    double best = 0.0;
+    size_t best_i = 0;
+    size_t w;
+    size_t last;
+
+    if (win == 0u) {
+        win = 1u;
+    }
+    windows = frames / win;
+    *t20 = -1;
+    *t40 = -1;
+    *duration = 0;
+
+    for (w = 0u; w < windows; w++) {
+        double rms = voice_window_rms(buf, w * win, win);
+
+        if (rms > best) {
+            best = rms;
+            best_i = w;
+        }
+    }
+    *peak = best;
+    if (best <= 0.0) {
+        return;
+    }
+
+    for (w = best_i; w < windows; w++) {
+        double rms = voice_window_rms(buf, w * win, win);
+
+        if ((*t20 < 0) && (rms <= best * 0.1)) {
+            *t20 = (long)(w * win * 1000u / fs);
+        }
+        if ((*t40 < 0) && (rms <= best * 0.01)) {
+            *t40 = (long)(w * win * 1000u / fs);
+        }
+    }
+
+    last = 0u;
+    for (w = 0u; w < windows; w++) {
+        double rms = voice_window_rms(buf, w * win, win);
+
+        if (rms > best * 0.000316) {
+            last = w;
+        }
+    }
+    *duration = (long)((last + 1u) * win * 1000u / fs);
+}
+
+/* Dominant frequency of a window, searched between lo and hi Hz. */
+static double voice_pitch(const int16_t *buf, size_t frames, uint32_t fs,
+                          size_t start, size_t n, double lo, double hi)
+{
+    double *x;
+    double best = 0.0;
+    double best_f = 0.0;
+    double f;
+    size_t i;
+
+    if ((start + n) > frames) {
+        return 0.0;
+    }
+    x = (double *)malloc(n * sizeof(double));
+    if (x == 0) {
+        return 0.0;
+    }
+    for (i = 0u; i < n; i++) {
+        x[i] = (double)buf[(start + i) * 2u] / 32768.0;
+    }
+    for (f = lo; f <= hi; f += 0.5) {
+        double m = bin_magnitude(x, n, f, (double)fs);
+
+        if (m > best) {
+            best = m;
+            best_f = f;
+        }
+    }
+    free(x);
+    return best_f;
+}
+
+static int16_t *render_voice(krypton_instr instr, size_t frames, uint32_t fs)
+{
+    krypton_context ctx = krypton_create_context(fs);
+    int16_t *buf;
+
+    if (ctx == 0) {
+        return 0;
+    }
+    buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    if (buf == 0) {
+        krypton_destroy_context(ctx);
+        return 0;
+    }
+
+    krypton_trigger(ctx, instr, 127u);
+    krypton_process(ctx, buf, frames);
+    krypton_destroy_context(ctx);
+    return buf;
+}
+
+static int write_voice_wav(const char *dir, const char *name,
+                           const int16_t *buf, size_t frames, uint32_t fs)
+{
+    char path[512];
+    int n = snprintf(path, sizeof(path), "%s/%s.wav", dir, name);
+
+    if ((n < 0) || ((size_t)n >= sizeof(path))) {
+        return -1;
+    }
+    return wav_write_stereo16(path, buf, frames, fs);
+}
+
+/* Render and check the two implemented voices. The checks are the Phase 4
+ * direct-call ones: a one-shot WAV per voice, the start/end pitch, and the
+ * 2 ms-envelope T20/T40 and duration. */
+static int command_instruments(const char *dir)
+{
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const size_t kick_frames = (size_t)fs * 3u / 2u;
+    const size_t snare_frames = (size_t)fs * 6u / 10u;
+    int16_t *kick = render_voice(KRYPTON_INSTR_BASS_DRUM, kick_frames, fs);
+    int16_t *snare = render_voice(KRYPTON_INSTR_SNARE, snare_frames, fs);
+    double peak;
+    long t20;
+    long t40;
+    long duration;
+    double f_start;
+    double f_end;
+
+    if ((kick == 0) || (snare == 0)) {
+        printf("FAIL: could not render the implemented voices\n");
+        free(kick);
+        free(snare);
+        failures++;
+        return 1;
+    }
+
+    /* Bass drum. */
+    voice_envelope_marks(kick, kick_frames, fs, 5u, &peak, &t20, &t40,
+                         &duration);
+    f_start = voice_pitch(kick, kick_frames, fs, 0u, 2048u, 50.0, 70.0);
+    f_end = voice_pitch(kick, kick_frames, fs, fs / 5u, 8192u, 45.0, 65.0);
+    printf("bass drum: pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
+           "duration %ld ms\n", f_start, f_end, t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the bass drum rendered silence");
+    } else {
+        ok("the bass drum produces a signal");
+    }
+    if ((f_start < 55.0) || (f_start > 63.0)) {
+        fail("the bass drum attack pitch is out of range");
+    } else if ((f_end < 51.0) || (f_end > 57.0)) {
+        fail("the bass drum settled pitch is out of range");
+    } else {
+        ok("the bass drum sweeps from about 59 Hz down to 54 Hz");
+    }
+    /* The envelope bounds are the same-method reference measurements (5 ms
+     * windows on the recorded one-shot: T20 124 ms, T40 239 ms, duration
+     * 364 ms) widened by the +/-15 % plan tolerance and a further ~5 ms of
+     * rounding, because the 2 ms-scale ripple of a 54 Hz body shifts both
+     * crossings by a window or so when the peak time moves. */
+    if ((t20 < 100) || (t20 > 148) || (t40 < 200) || (t40 > 280)) {
+        fail("the bass drum envelope times are out of range");
+    } else {
+        ok("the bass drum T20/T40 match the measured one-shot");
+    }
+    if ((duration < 310) || (duration > 420)) {
+        fail("the bass drum duration is out of range");
+    } else {
+        ok("the bass drum lasts about as long as the measured one-shot");
+    }
+
+    /* Snare drum. */
+    voice_envelope_marks(snare, snare_frames, fs, 2u, &peak, &t20, &t40,
+                         &duration);
+    f_start = voice_pitch(snare, snare_frames, fs, 0u, 2048u, 200.0, 300.0);
+    printf("snare    : pitch %.1f Hz, T20 %ld ms, T40 %ld ms, "
+           "duration %ld ms\n", f_start, t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the snare rendered silence");
+    } else {
+        ok("the snare produces a signal");
+    }
+    if ((f_start < 232.0) || (f_start > 262.0)) {
+        fail("the snare body pitch is out of range");
+    } else {
+        ok("the snare body sits at about 248 Hz");
+    }
+    /* Same-method reference bounds (2 ms windows: T20 77 ms, T40 127 ms,
+     * duration 209 ms) with the +/-15 % tolerance; the T20 floor carries the
+     * extra ripple slack a 2 ms window has at 248 Hz. */
+    if ((t20 < 55) || (t20 > 95) || (t40 < 100) || (t40 > 155)) {
+        fail("the snare envelope times are out of range");
+    } else {
+        ok("the snare T20/T40 match the gated one-shot");
+    }
+    if ((duration < 170) || (duration > 250)) {
+        fail("the snare duration is out of range");
+    } else {
+        ok("the snare tail is bounded by the end gate");
+    }
+
+    /* The snare must be silent well before the end of the render. */
+    {
+        int tail_nonzero = 0;
+        size_t i;
+
+        for (i = snare_frames - (size_t)(fs / 10u); i < snare_frames; i++) {
+            if ((snare[i * 2u] != 0) || (snare[i * 2u + 1u] != 0)) {
+                tail_nonzero++;
+            }
+        }
+        if (tail_nonzero != 0) {
+            printf("FAIL: the snare does not decay to silence (%d samples)\n",
+                   tail_nonzero);
+            failures++;
+        } else {
+            ok("the snare decays to silence before the render ends");
+        }
+    }
+
+    if ((write_voice_wav(dir, "kick", kick, kick_frames, fs) != 0) ||
+        (write_voice_wav(dir, "snare", snare, snare_frames, fs) != 0)) {
+        printf("FAIL: could not write the voice WAV files to %s\n", dir);
+        failures++;
+    } else {
+        printf("ok  : wrote %s/kick.wav and %s/snare.wav\n", dir, dir);
+    }
+
+    free(kick);
+    free(snare);
+    return failures == 0 ? 0 : 1;
+}
+
 static int command_silence(const char *path)
 {
     krypton_context ctx = krypton_create_context(KRYPTON_DEFAULT_SAMPLE_RATE);
@@ -1205,6 +1466,8 @@ static void usage(const char *program)
            "  --env              verify the two-stage envelope against its model\n"
            "  --gate             verify the end gate opens, closes and idles\n"
            "  --body             verify the swept body model and the resonator\n"
+           "  --instruments [dir] render and check the bass drum and snare\n"
+           "                     (default dir: build)\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
            "  --help             this text\n");
@@ -1251,6 +1514,11 @@ int main(int argc, char **argv)
     }
     if (strcmp(command, "--body") == 0) {
         return command_body();
+    }
+    if (strcmp(command, "--instruments") == 0) {
+        const char *dir = (argc > 2) ? argv[2] : "build";
+
+        return command_instruments(dir);
     }
     if (strcmp(command, "--silence") == 0) {
         if (argc > 2) {

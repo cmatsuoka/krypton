@@ -40,6 +40,24 @@ extern "C" {
 /* Opaque context handle. The definition is private to the library. */
 typedef void *krypton_context;
 
+/* The twelve voices. The order is the panel order and the MIDI map's
+ * instrument order. Voices that are not implemented yet ignore a trigger. */
+typedef enum {
+    KRYPTON_INSTR_BASS_DRUM = 0,
+    KRYPTON_INSTR_SNARE,
+    KRYPTON_INSTR_CYMBAL,
+    KRYPTON_INSTR_CLOSED_HAT,
+    KRYPTON_INSTR_OPEN_HAT,
+    KRYPTON_INSTR_LOW_CONGA,
+    KRYPTON_INSTR_HIGH_CONGA,
+    KRYPTON_INSTR_BASS_TOM,
+    KRYPTON_INSTR_TOM_TOM,
+    KRYPTON_INSTR_RIMSHOT,
+    KRYPTON_INSTR_CLAVES,
+    KRYPTON_INSTR_COWBELL,
+    KRYPTON_INSTR_COUNT = 12
+} krypton_instr;
+
 /* Allocate and initialize a context. A sample_rate of 0 selects
  * KRYPTON_DEFAULT_SAMPLE_RATE. Returns NULL when the context cannot be
  * allocated. The returned handle must be released with
@@ -63,6 +81,11 @@ void krypton_reset(krypton_context ctx);
  * mono, so the mono mix is written to both channels. A null context or a null
  * buffer writes silence. Must not run concurrently with a setter. */
 void krypton_process(krypton_context ctx, int16_t *stereo_out, size_t frames);
+
+/* Trigger one voice. The hardware has no velocity control and the KR-55's
+ * voices key off the leading edge, so `velocity` is accepted and discarded.
+ * Triggering a voice that is not implemented yet is ignored. */
+void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity);
 
 #ifdef __cplusplus
 }

@@ -119,13 +119,16 @@ void kr55_env_release(struct kr55_env *env, int32_t release_coef);
 int32_t kr55_env_process(struct kr55_env *env);
 
 /* Two-stage exponential envelope: the sum of a fast and a slow one-pole decay,
- * each started at full scale when the voice is triggered.
+ * each started at full scale when the voice is triggered, with a short
+ * one-pole attack ramp on the output:
  *
- *     env(t) = Af * exp(-t / tau_f) + As * exp(-t / tau_s)
+ *     env(t) = (Af * exp(-t / tau_f) + As * exp(-t / tau_s)) * attack(t)
  *
  * The state and the amplitudes are Q30. The sum can reach 2.0, which Q30
- * holds and Q31 does not, so the output is saturated in Q30. This is the
- * KR-55 voice envelope; it is new in this project. */
+ * holds and Q31 does not, so the output is saturated in Q30. The attack ramp
+ * multiplies the output without touching the states, so end gates driven by
+ * kr55_env2_level() keep the un-ramped fall-back level. This is the KR-55
+ * voice envelope; it is new in this project. */
 struct kr55_env2 {
     int32_t fast;           /* Q30, decays toward zero */
     int32_t slow;           /* Q30, decays toward zero */
@@ -133,14 +136,21 @@ struct kr55_env2 {
     int32_t slow_coef;      /* Q30 one-pole rate */
     int32_t fast_amp;       /* Q30 amplitude of the fast term */
     int32_t slow_amp;       /* Q30 amplitude of the slow term */
+    int32_t attack_coef;    /* Q30 attack ramp rate, Q30_ONE disables */
+    int32_t attack;         /* Q30 attack ramp state, 0 -> 1 */
 };
 
 void kr55_env2_set_times(struct kr55_env2 *env,
                          uint32_t fast_us, uint32_t slow_us,
                          int32_t fast_amp_q30, int32_t slow_amp_q30,
                          uint32_t sample_rate);
+void kr55_env2_set_attack(struct kr55_env2 *env, uint32_t attack_us,
+                          uint32_t sample_rate);
 void kr55_env2_trigger(struct kr55_env2 *env);
 int32_t kr55_env2_process(struct kr55_env2 *env);
+/* The envelope level without the attack ramp (fast + slow, Q30), for end
+ * gates and idle logic that must not see the muted first samples. */
+int32_t kr55_env2_level(const struct kr55_env2 *env);
 uint8_t kr55_env2_idle(const struct kr55_env2 *env);
 
 /* Body model: a sine-table oscillator whose phase increment sweeps
@@ -166,7 +176,7 @@ void kr55_body_init(struct kr55_body *body,
                     uint32_t pitch_us,
                     uint32_t fast_us, uint32_t slow_us,
                     int32_t fast_amp_q30, int32_t slow_amp_q30,
-                    uint32_t sample_rate);
+                    uint32_t attack_us, uint32_t sample_rate);
 void kr55_body_trigger(struct kr55_body *body);
 int32_t kr55_body_process(struct kr55_body *body);
 uint8_t kr55_body_idle(const struct kr55_body *body);
@@ -267,13 +277,16 @@ struct kr55_pulse {
     uint32_t duty;          /* 28-bit phase threshold */
 };
 
-/* One sample of the three shared generators. ring1 and ring2 are Q31; noise is
- * the raw red source, also Q31. The voices apply their own envelopes and
- * per-voice shaping. */
+/* One sample of the four shared generators. ring1 and ring2 are Q31. The
+ * noise field carries the band-limited "red" source (two one-pole
+ * low-passes); noise_raw carries the unfiltered white noise the junction
+ * produces before it, which the snare's bright broadband rattle uses. Voices
+ * apply their own envelopes and per-voice shaping. */
 struct kr55_bus_frame {
     int32_t ring1;
     int32_t ring2;
     int32_t noise;
+    int32_t noise_raw;
 };
 
 /* Shared metallic and noise buses:
@@ -322,11 +335,77 @@ void kr55_dc_block_init(struct kr55_dc_block *dc, uint32_t cutoff_hz,
 void kr55_dc_block_reset(struct kr55_dc_block *dc);
 int32_t kr55_dc_block_process(struct kr55_dc_block *dc, int32_t sample_q31);
 
-/* One context. The shared buses live here; later phases add the voice and
- * sequencer state. */
+/* The engine an instrument uses. Only the bass drum and the snare are wired
+ * in this phase; the remaining voices get their engines in later phases and
+ * keep KR55_ENGINE_NONE until then, so a trigger for them is ignored. */
+enum kr55_engine {
+    KR55_ENGINE_NONE = 0,
+    KR55_ENGINE_KICK,
+    KR55_ENGINE_SNARE
+};
+
+/* One voice. The engines share the named fields rather than a union so the
+ * dispatch stays readable, at the cost of a few unused bytes per voice. This
+ * follows the shared layer's pattern: a voice is a flat state block and the
+ * fixed parameters live in a table in kr55_voice.c. */
+struct kr55_voice {
+    uint8_t instr;          /* krypton_instr */
+    uint8_t engine;         /* enum kr55_engine */
+    uint8_t active;
+
+    /* Body voices: the swept sine oscillator and its two-stage envelope. */
+    struct kr55_body body;
+    int32_t body_gain_q16;  /* body level before the shaper, Q16 */
+
+    /* Snare rattle: the shared white-noise bus, its high-pass shaping and the
+     * independent two-stage rattle envelope. */
+    struct kr55_env2 noise_env;
+    struct kr55_biquad noise_hp;
+
+    /* Snare asymmetric saturator bias removal, output roll-off and end fade. */
+    struct kr55_dc_block snare_dc;
+    struct kr55_biquad out_lp;
+    struct kr55_end_gate gate;
+
+    /* Kick output shaping. */
+    struct kr55_dc_block dc;
+
+    int32_t rattle_gain_q16; /* snare noise level, Q16 */
+    int32_t trim_q16;        /* fixed per-voice level, Q16 */
+};
+
+struct kr55_context_s;
+
+/* Set up every voice for a new sample rate. */
+void kr55_voice_init_all(struct kr55_context_s *ctx);
+
+/* Set up one voice from its fixed parameter table. */
+void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
+                      uint32_t sample_rate);
+
+/* Start a one-shot for a voice. A trigger on an unimplemented voice is
+ * ignored. */
+void kr55_voice_trigger(struct kr55_voice *voice);
+
+/* Render one sample of an active voice. Returns the raw voice signal in Q31;
+ * the mixer applies the group and master gains. The shared bus frame is
+ * consumed by the voices that need it (the snare rattle). */
+int32_t kr55_voice_process(struct kr55_voice *voice,
+                           const struct kr55_bus_frame *bus);
+
+/* Per-engine trigger/process, called from kr55_voice.c. */
+void kr55_engine_kick_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_kick_process(struct kr55_voice *voice);
+void kr55_engine_snare_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_snare_process(struct kr55_voice *voice,
+                                  const struct kr55_bus_frame *bus);
+
+/* One context. The shared buses and the twelve voices live here; later phases
+ * add the mixer and sequencer state. */
 struct kr55_context_s {
     uint32_t sample_rate;
     struct kr55_buses buses;
+    struct kr55_voice voices[KRYPTON_INSTR_COUNT];
 };
 
 /* Internal context init, shared by create and reset. `sample_rate` may be 0. */

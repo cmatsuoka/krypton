@@ -157,7 +157,8 @@ int32_t kr55_env_process(struct kr55_env *env)
 }
 
 /* Two-stage exponential envelope: a fast and a slow one-pole decay summed at
- * the configured amplitudes.
+ * the configured amplitudes, with a short one-pole attack ramp multiplied on
+ * the output.
  *
  * The rates come from the same microsecond helper as the staged envelope, so
  * a time constant is a fit parameter in microseconds rather than a
@@ -173,14 +174,31 @@ void kr55_env2_set_times(struct kr55_env2 *env,
     env->slow_amp = slow_amp_q30;
     env->fast = 0;
     env->slow = 0;
+    env->attack = 0;
+    env->attack_coef = Q30_ONE;
+}
+
+/* Attack ramp rate: a true one-pole time constant via the literal helper, so
+ * attack_us of 0 (or an unset rate) is an immediate ramp. */
+void kr55_env2_set_attack(struct kr55_env2 *env, uint32_t attack_us,
+                          uint32_t sample_rate)
+{
+    if (attack_us == 0u) {
+        env->attack_coef = Q30_ONE;
+        return;
+    }
+    env->attack_coef = kr55_one_pole_coef_us(attack_us, sample_rate);
 }
 
 void kr55_env2_trigger(struct kr55_env2 *env)
 {
     /* Each term starts at full scale and is scaled by its amplitude on
-     * output, so the sum starts at fast_amp + slow_amp. */
+     * output, so the sum starts at fast_amp + slow_amp. The attack ramp
+     * restarts from zero; the end-gate input (kr55_env2_level) is not
+     * affected by the ramp. */
     env->fast = Q30_ONE;
     env->slow = Q30_ONE;
+    env->attack = 0;
 }
 
 int32_t kr55_env2_process(struct kr55_env2 *env)
@@ -201,8 +219,28 @@ int32_t kr55_env2_process(struct kr55_env2 *env)
     fast_term = kr55_mul_q30(env->fast, env->fast_amp);
     slow_term = kr55_mul_q30(env->slow, env->slow_amp);
 
+    /* The attack ramp climbs toward unity; once the increment rounds away the
+     * ramp is done and pins to exact unity so it cannot linger below. */
+    if (env->attack_coef != Q30_ONE) {
+        dec = kr55_mul_q30(Q30_ONE - env->attack, env->attack_coef);
+        env->attack = (dec == 0) ? Q30_ONE
+                                 : kr55_sat_add_q30(env->attack, dec);
+    } else {
+        env->attack = Q30_ONE;
+    }
+
     /* The sum can reach 2.0 in Q30; int32_t saturates at the top of that
      * range. */
+    return kr55_mul_q30(kr55_sat_add_q30(fast_term, slow_term), env->attack);
+}
+
+/* Pre-attack envelope level (fast + slow), the input end gates and idle logic
+ * see, so a voice is not judged "silent" during its own attack. */
+int32_t kr55_env2_level(const struct kr55_env2 *env)
+{
+    int32_t fast_term = kr55_mul_q30(env->fast, env->fast_amp);
+    int32_t slow_term = kr55_mul_q30(env->slow, env->slow_amp);
+
     return kr55_sat_add_q30(fast_term, slow_term);
 }
 
@@ -226,7 +264,7 @@ void kr55_body_init(struct kr55_body *body,
                     uint32_t pitch_us,
                     uint32_t fast_us, uint32_t slow_us,
                     int32_t fast_amp_q30, int32_t slow_amp_q30,
-                    uint32_t sample_rate)
+                    uint32_t attack_us, uint32_t sample_rate)
 {
     body->osc.phase = 0;
     body->inc_end = hz_to_inc(f_end_hz, sample_rate);
@@ -244,6 +282,7 @@ void kr55_body_init(struct kr55_body *body,
 
     kr55_env2_set_times(&body->env, fast_us, slow_us,
                         fast_amp_q30, slow_amp_q30, sample_rate);
+    kr55_env2_set_attack(&body->env, attack_us, sample_rate);
 }
 
 void kr55_body_trigger(struct kr55_body *body)
@@ -605,11 +644,11 @@ int64_t kr55_softclip_q31(int64_t sample_q31)
 
 /* Asymmetric kick saturator: y = x + (a * x^2) >> 31 in Q31 units.
  *
- * a is about 0.126 in Q30. The squared term is even, so the second harmonic
- * of a sine input sits at a/2, about 6.3 %, matching the measured kick. The
- * squared term also adds a DC offset, which the kick voice removes with its
- * DC blocker. */
-#define KR55_KICK_SAT_Q30 ((int32_t)(((int64_t)129 * Q30_ONE) / 1024))
+ * a is about 0.195 in Q30. The squared term is even, so the second harmonic
+ * of a sine input sits at a/2, about 9.8 % at full envelope, which with the
+ * body gain lands on the measured kick. The squared term also adds a DC
+ * offset, which the kick voice removes with its DC blocker. */
+#define KR55_KICK_SAT_Q30 ((int32_t)(((int64_t)200 * Q30_ONE) / 1024))
 
 int32_t kr55_kick_saturate(int32_t sample_q31)
 {

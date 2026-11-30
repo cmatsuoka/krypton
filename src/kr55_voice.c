@@ -1,0 +1,227 @@
+/*
+ * kr55_voice.c - per-voice state and the fixed parameter table.
+ *
+ * The parameter table holds the KR-55's fixed synthesis constants: nothing in
+ * the audio path is configurable at run time. The two implemented voices are
+ * the bass drum and the snare; the remaining entries stay at
+ * KR55_ENGINE_NONE until later phases, so a trigger for them is a no-op.
+ *
+ * Envelope times reach kr55_env2_set_times() in the microseconds the shared
+ * layer's coefficient helper expects. That helper maps a segment time t to
+ * coef = 1 / (0.4 * (t + 100 us) * fs), so the actual time constant is about
+ * 0.4 * t. The values below are the fit parameters that land the measured
+ * envelopes (a single ~48 ms decay for the kick, ~26 ms body and ~32 ms
+ * rattle for the snare); the pitch-sweep and attack times use the
+ * literal-time-constant helper and are written as the physical times.
+ *
+ * Tuning against the reference one-shots (see docs/validation.md when the
+ * first report lands): the kick's recorded decay is one exponential of about
+ * 48-50 ms to its -70 dB point at ~367 ms, not a 20 ms + 100 ms pair; the
+ * snare's rattle is a bright broadband burst (a flat plateau from ~500 Hz to
+ * ~11 kHz, about half the sample's energy in 3-8 kHz) with the body tone
+ * carrying a strong even partial from an asymmetric saturator. */
+
+#include <string.h>
+
+#include "kr55_internal.h"
+
+#define Q30_PERCENT(percent) \
+    ((int32_t)(((int64_t)(percent) * KR55_Q30_ONE) / 100))
+
+#define Q16_PERCENT(percent) \
+    ((int32_t)(((int64_t)(percent) * KR55_Q16_ONE) / 100))
+
+struct kr55_voice_config {
+    uint8_t engine;
+
+    uint32_t f_start_hz;
+    uint32_t f_end_hz;
+    uint32_t pitch_us;
+
+    uint32_t env_fast_us;
+    uint32_t env_slow_us;
+    int32_t env_fast_amp_q30;
+    int32_t env_slow_amp_q30;
+    uint32_t env_attack_us;
+
+    int32_t body_gain_q16;
+
+    uint32_t noise_fast_us;
+    uint32_t noise_slow_us;
+    int32_t noise_fast_amp_q30;
+    int32_t noise_slow_amp_q30;
+
+    uint32_t noise_hp_hz;
+    uint32_t out_lp_hz;
+
+    int32_t gate_threshold_q30;
+    uint32_t gate_release_us;
+
+    int32_t rattle_gain_q16;
+    int32_t trim_q16;
+};
+
+/* The bass drum: a 59 -> 54 Hz body over ~25 ms with one ~48 ms decay stage
+ * (measured: single exponential, -70 dB at ~367 ms). The second stage carries
+ * 10 % at the same rate so the two-stage envelope sums to the measured single
+ * exponential exactly. The asymmetric saturator adds the measured second
+ * harmonic; the ~1.5 ms attack lands the measured ~4.4 ms peak time. */
+static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
+    [KRYPTON_INSTR_BASS_DRUM] = {
+        KR55_ENGINE_KICK,
+        59u, 54u, 25000u,
+        120000u, 120000u, Q30_PERCENT(90), Q30_PERCENT(10), 1500u,
+        Q16_PERCENT(83),
+        0u, 0u, 0, 0,
+        0u, 0u,
+        0, 0u,
+        0, KR55_Q16_ONE
+    },
+    /* The snare: a 248 -> 237 Hz body (~30 ms tail) over a ~1 ms attack, plus
+     * the bright rattle: white bus through a 600 Hz high-pass just above the
+     * body's level, shaped by its own 2 ms / 92 ms envelope. The long rattle
+     * slow stage reproduces the capture's high-frequency plateau through the
+     * first ~70 ms, where a ~30 ms tail decayed several dB too fast. The end
+     * gate then closes at -9 dB (about 70 ms in) and releases through a ~28 ms
+     * fade; that acceleration supplies the measured T20/T40 (76/126 ms) and
+     * the ~210 ms end. The 45 % rattle gain is the fitted body/rattle balance
+     * after the output shaper. */
+    [KRYPTON_INSTR_SNARE] = {
+        KR55_ENGINE_SNARE,
+        248u, 237u, 60000u,
+        10000u, 75000u, Q30_PERCENT(35), Q30_PERCENT(65), 1000u,
+        Q16_PERCENT(100),
+        5000u, 230000u, Q30_PERCENT(25), Q30_PERCENT(75),
+        600u, 11000u,
+        (int32_t)(((int64_t)354813 * KR55_Q30_ONE) / 1000000), 70000u,
+        Q16_PERCENT(45), KR55_Q16_ONE
+    }
+};
+
+void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
+                      uint32_t sample_rate)
+{
+    const struct kr55_voice_config *config;
+    uint8_t engine;
+
+    if (voice == 0) {
+        return;
+    }
+
+    memset(voice, 0, sizeof(*voice));
+    voice->instr = (uint8_t)instr;
+
+    if (instr >= KRYPTON_INSTR_COUNT) {
+        voice->engine = KR55_ENGINE_NONE;
+        return;
+    }
+
+    config = &voice_config[instr];
+    engine = config->engine;
+    voice->engine = engine;
+    voice->rattle_gain_q16 = config->rattle_gain_q16;
+    voice->body_gain_q16 = (config->body_gain_q16 != 0) ? config->body_gain_q16
+                                                        : KR55_Q16_ONE;
+    voice->trim_q16 = (config->trim_q16 != 0) ? config->trim_q16
+                                              : KR55_Q16_ONE;
+
+    if (engine == KR55_ENGINE_NONE) {
+        return;
+    }
+
+    kr55_body_init(&voice->body,
+                   config->f_start_hz, config->f_end_hz, config->pitch_us,
+                   config->env_fast_us, config->env_slow_us,
+                   config->env_fast_amp_q30, config->env_slow_amp_q30,
+                   config->env_attack_us, sample_rate);
+
+    switch (engine) {
+    case KR55_ENGINE_KICK:
+        kr55_dc_block_init(&voice->dc, 20u, sample_rate);
+        break;
+
+    case KR55_ENGINE_SNARE:
+        kr55_env2_set_times(&voice->noise_env,
+                            config->noise_fast_us, config->noise_slow_us,
+                            config->noise_fast_amp_q30,
+                            config->noise_slow_amp_q30,
+                            sample_rate);
+        kr55_env2_set_attack(&voice->noise_env, config->env_attack_us,
+                             sample_rate);
+        kr55_biquad_set_highpass(&voice->noise_hp, config->noise_hp_hz,
+                                 sample_rate);
+        kr55_biquad_set_lowpass(&voice->out_lp, config->out_lp_hz,
+                                sample_rate);
+        kr55_dc_block_init(&voice->snare_dc, 20u, sample_rate);
+        kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
+                           config->gate_release_us, sample_rate);
+        break;
+
+    default:
+        break;
+    }
+}
+
+void kr55_voice_init_all(struct kr55_context_s *ctx)
+{
+    unsigned int i;
+
+    if (ctx == 0) {
+        return;
+    }
+
+    for (i = 0u; i < (unsigned int)KRYPTON_INSTR_COUNT; i++) {
+        kr55_voice_setup(&ctx->voices[i], (krypton_instr)i,
+                         ctx->sample_rate);
+    }
+}
+
+void kr55_voice_trigger(struct kr55_voice *voice)
+{
+    if (voice == 0) {
+        return;
+    }
+
+    switch (voice->engine) {
+    case KR55_ENGINE_KICK:
+        voice->active = 1;
+        kr55_engine_kick_trigger(voice);
+        break;
+
+    case KR55_ENGINE_SNARE:
+        voice->active = 1;
+        kr55_engine_snare_trigger(voice);
+        break;
+
+    default:
+        break;
+    }
+}
+
+int32_t kr55_voice_process(struct kr55_voice *voice,
+                           const struct kr55_bus_frame *bus)
+{
+    int32_t out;
+
+    if ((voice == 0) || (voice->active == 0)) {
+        return 0;
+    }
+
+    switch (voice->engine) {
+    case KR55_ENGINE_KICK:
+        out = kr55_engine_kick_process(voice);
+        break;
+
+    case KR55_ENGINE_SNARE:
+        out = kr55_engine_snare_process(voice, bus);
+        break;
+
+    default:
+        voice->active = 0;
+        return 0;
+    }
+
+    /* The fixed per-voice trim keeps the hardware's resistor-weighted summing
+     * balance; unity is the identity. */
+    return kr55_sat_i64_to_i32(kr55_mul_q31_gain(out, voice->trim_q16));
+}

@@ -155,19 +155,23 @@ static int32_t ring2_sample(struct kr55_buses *buses)
 
 /* One red-noise sample: xorshift32 through two half-gain one-poles. A shift of
  * 1 puts each stage's corner near 5.1 kHz at 44.1 kHz; a larger shift would
- * starve the snare's 3-8 kHz band. The two int64 intermediates absorb the full
- * int32 difference before the shift. */
-static int32_t noise_sample(struct kr55_buses *buses)
+ * starve the metallic voices' 3-8 kHz band. The two int64 intermediates absorb
+ * the full int32 difference before the shift. The frame also carries the
+ * pre-filter white sample for the voices that shape the raw junction noise
+ * themselves (the snare rattle). */
+static void noise_sample(struct kr55_buses *buses, struct kr55_bus_frame *frame)
 {
     uint32_t word = kr55_prng_next(&buses->noise_state);
     int32_t x = (int32_t)word;
+
+    frame->noise_raw = x;
 
     buses->noise_y1 = (int32_t)((int64_t)buses->noise_y1
         + (((int64_t)x - (int64_t)buses->noise_y1) >> 1));
     buses->noise_y2 = (int32_t)((int64_t)buses->noise_y2
         + (((int64_t)buses->noise_y1 - (int64_t)buses->noise_y2) >> 1));
 
-    return buses->noise_y2;
+    frame->noise = buses->noise_y2;
 }
 
 static uint32_t duty_from_percent(uint32_t percent)
@@ -206,9 +210,9 @@ void kr55_buses_process(struct kr55_buses *buses, struct kr55_bus_frame *frame)
 {
     int32_t ring1 = ring1_sample(buses);
     int32_t ring2 = ring2_sample(buses);
-    int32_t noise = noise_sample(buses);
+
+    noise_sample(buses, frame);
 
     frame->ring1 = kr55_biquad_process(&buses->ring1_hp, ring1);
     frame->ring2 = kr55_biquad_process(&buses->ring2_hp, ring2);
-    frame->noise = noise;
 }
