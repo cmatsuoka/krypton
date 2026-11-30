@@ -148,20 +148,18 @@ void kr55_env2_trigger(struct kr55_env2 *env)
 
 int32_t kr55_env2_process(struct kr55_env2 *env)
 {
+    int32_t dec;
     int32_t fast_term;
     int32_t slow_term;
 
     /* One-pole decay toward zero: value -= value * coef. The state x rate
-     * product stays in int64_t inside kr55_mul_q30. */
-    env->fast -= kr55_mul_q30(env->fast, env->fast_coef);
-    env->slow -= kr55_mul_q30(env->slow, env->slow_coef);
-
-    if (env->fast < 0) {
-        env->fast = 0;
-    }
-    if (env->slow < 0) {
-        env->slow = 0;
-    }
+     * product stays in int64_t inside kr55_mul_q30. Once the product rounds
+     * to zero the tail is far below audibility, so the decay snaps to zero
+     * instead of stalling there; kr55_env2_idle() relies on this. */
+    dec = kr55_mul_q30(env->fast, env->fast_coef);
+    env->fast = (dec == 0) ? 0 : env->fast - dec;
+    dec = kr55_mul_q30(env->slow, env->slow_coef);
+    env->slow = (dec == 0) ? 0 : env->slow - dec;
 
     fast_term = kr55_mul_q30(env->fast, env->fast_amp);
     slow_term = kr55_mul_q30(env->slow, env->slow_amp);
@@ -195,6 +193,7 @@ void kr55_end_gate_reset(struct kr55_end_gate *gate)
 
 int32_t kr55_end_gate_process(struct kr55_end_gate *gate, int32_t level_q30)
 {
+    int32_t dec;
     int32_t level = kr55_abs_i32(level_q30);
 
     if (level >= gate->threshold_q30) {
@@ -207,9 +206,11 @@ int32_t kr55_end_gate_process(struct kr55_end_gate *gate, int32_t level_q30)
         return 0;
     }
 
-    gate->value -= kr55_mul_q30(gate->value, gate->release_coef);
-    if (gate->value <= 0) {
-        gate->value = 0;
+    /* The one-pole tail stops progressing once the product rounds to zero;
+     * snap to closed so the voice actually idles. */
+    dec = kr55_mul_q30(gate->value, gate->release_coef);
+    gate->value = (dec == 0) ? 0 : gate->value - dec;
+    if (gate->value == 0) {
         gate->idle = 1;
     }
     return gate->value;
