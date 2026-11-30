@@ -624,6 +624,8 @@ static int command_gate(void)
     long n_close = -1;
     long limit = (long)(fs / 20u);
     long n;
+    double coef_d;
+    double n_exp;
 
     kr55_end_gate_init(&gate, threshold, release_us, fs);
 
@@ -663,8 +665,19 @@ static int command_gate(void)
     } else if (gate.idle == 0) {
         fail("the end gate reached zero without idling the voice");
     } else {
-        printf("ok  : the end gate closes and idles after %ld samples\n",
-               n_close);
+        /* The tail snaps to zero once a step rounds away, i.e. when
+         * (1 - coef)^n falls below 1/coef, so the expected close time comes
+         * straight from the configured release coefficient. */
+        coef_d = (double)gate.release_coef / (double)KR55_Q30_ONE;
+        n_exp = log(1.0 / (double)gate.release_coef) / log(1.0 - coef_d);
+        printf("end gate close: measured %ld samples, analytic %.0f samples\n",
+               n_close, n_exp);
+        if (fabs((double)n_close - n_exp) > (n_exp / 10.0 + 4.0)) {
+            fail("the end gate does not close at its configured time");
+        } else {
+            printf("ok  : the end gate closes and idles after %ld samples\n",
+                   n_close);
+        }
     }
 
     return failures == 0 ? 0 : 1;
@@ -783,6 +796,66 @@ static int command_body(void)
                 fail("the resonator rings at the wrong frequency");
             } else {
                 ok("the optional resonator rings at its configured frequency");
+            }
+        }
+    }
+
+    /* Optional swept resonator: with a non-zero pitch time the ring must follow
+     * the same start-to-end Hz trajectory as the body, not jump straight to its
+     * settled frequency. Measure the instantaneous frequency from successive
+     * up-crossings and compare each period against the sweep at its midpoint. */
+    {
+        struct kr55_resonator res;
+        const uint32_t f_s = 600u;
+        const uint32_t f_e = 300u;
+        const uint32_t sweep_us = 200000u;
+        double pc;
+        double prev = 0.0;
+        double prev_t = -1.0;
+        double worst = 0.0;
+        long periods = 0;
+        long start = 400;
+        long stop = (long)(fs / 2u);
+
+        kr55_resonator_init(&res, f_s, f_e, sweep_us, 2000000u, 32u, fs);
+        kr55_resonator_trigger(&res);
+        pc = (double)res.pitch_coef / (double)KR55_Q30_ONE;
+
+        for (n = 0; n < stop; n++) {
+            int32_t y = kr55_resonator_process(
+                &res, (n == 0) ? INT32_MAX : 0);
+            double cur = (double)y;
+
+            if ((n > start) && (prev <= 0.0) && (cur > 0.0)) {
+                double frac = -prev / (cur - prev);
+                double t = (double)(n - 1) + frac;
+
+                if (prev_t >= 0.0) {
+                    double mid = 0.5 * (t + prev_t);
+                    double f_meas = (double)fs / (t - prev_t);
+                    double f_want = (double)f_e
+                        + ((double)f_s - (double)f_e) * pow(1.0 - pc, mid);
+                    double rel = fabs(f_meas - f_want) / f_want;
+
+                    if (rel > worst) {
+                        worst = rel;
+                    }
+                    periods++;
+                }
+                prev_t = t;
+            }
+            prev = cur;
+        }
+
+        if (periods < 20) {
+            fail("the swept resonator did not ring long enough");
+        } else {
+            printf("resonator sweep: worst deviation %.2f %% over %ld periods\n",
+                   worst * 100.0, periods);
+            if (worst > 0.10) {
+                fail("the swept resonator misses the intended Hz trajectory");
+            } else {
+                ok("the swept resonator follows the intended Hz trajectory");
             }
         }
     }
