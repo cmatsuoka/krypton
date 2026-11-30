@@ -83,6 +83,9 @@ check: $(TEST)
 	./$(TEST) --ring
 	./$(TEST) --cowbell-src
 	./$(TEST) --noise
+	./$(TEST) --env
+	./$(TEST) --gate
+	./$(TEST) --body
 	./$(TEST) --silence $(BUILD)/silence.wav
 
 clean:

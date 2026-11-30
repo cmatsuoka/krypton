@@ -105,6 +105,14 @@ struct kr55_env {
 };
 
 int32_t kr55_env_coef_us(uint32_t time_us, uint32_t sample_rate);
+
+/* Q30 one-pole coefficient for a true time constant: coef = 1 - exp(-1/(tau*fs)).
+ * The envelope helper above maps the KR-55's two-speed RC network (its microseconds
+ * are fit parameters), while a pitch sweep or a resonator decay needs a literal
+ * exponential time constant. For a large tau*fs the first-order form 1/(tau*fs)
+ * differs from 1 - exp(...) by well under a cent over the voice lengths. */
+int32_t kr55_one_pole_coef_us(uint32_t tau_us, uint32_t sample_rate);
+
 void kr55_env_trigger(struct kr55_env *env);
 void kr55_env_trigger_hold(struct kr55_env *env);
 void kr55_env_release(struct kr55_env *env, int32_t release_coef);
@@ -134,6 +142,67 @@ void kr55_env2_set_times(struct kr55_env2 *env,
 void kr55_env2_trigger(struct kr55_env2 *env);
 int32_t kr55_env2_process(struct kr55_env2 *env);
 uint8_t kr55_env2_idle(const struct kr55_env2 *env);
+
+/* Body model: a sine-table oscillator whose phase increment sweeps
+ * exponentially from a start frequency to an end frequency, scaled by the
+ * two-stage amplitude envelope. This is the pitched part of the kick, snare
+ * body, congas and toms. The phase increment is linear in frequency, so the
+ * sweep is one interpolated increment per sample instead of a division, and
+ * the pitch rate is a true time constant (kr55_one_pole_coef_us).
+ *
+ * A pitch time of zero pins the oscillator at the end frequency, which is what
+ * the fixed-pitch voices (rimshot, claves) use. */
+struct kr55_body {
+    struct kr55_osc osc;
+    uint32_t inc_start;     /* phase increment at trigger */
+    uint32_t inc_end;       /* settled phase increment */
+    int32_t pitch;          /* Q30 sweep state, 1.0 -> 0 */
+    int32_t pitch_coef;     /* Q30 one-pole rate for the pitch sweep */
+    struct kr55_env2 env;
+};
+
+void kr55_body_init(struct kr55_body *body,
+                    uint32_t f_start_hz, uint32_t f_end_hz,
+                    uint32_t pitch_us,
+                    uint32_t fast_us, uint32_t slow_us,
+                    int32_t fast_amp_q30, int32_t slow_amp_q30,
+                    uint32_t sample_rate);
+void kr55_body_trigger(struct kr55_body *body);
+int32_t kr55_body_process(struct kr55_body *body);
+uint8_t kr55_body_idle(const struct kr55_body *body);
+
+/* Optional two-pole resonator, a drop-in alternative to the sine body for a
+ * more analogue ring:
+ *
+ *     y[n] = gain*x[n] + a1*y[n-1] + a2*y[n-2]
+ *     a1   = 2*r*cos(w0),  a2 = -r*r,  r = exp(-1/(tau*fs))
+ *
+ * A frequency sweep moves the coefficients, but recomputing them costs a sine
+ * lookup and several multiplies, so they are refreshed every `block` samples
+ * (16-32) rather than per sample. The pitch state still advances every sample;
+ * the coefficients simply hold still between updates. */
+struct kr55_resonator {
+    int32_t a1;             /* Q30 */
+    int32_t a2;             /* Q30 */
+    int32_t gain;           /* Q30 */
+    int32_t y1;             /* Q31 */
+    int32_t y2;             /* Q31 */
+    int32_t r;              /* Q30 damping magnitude */
+    uint32_t inc_start;
+    uint32_t inc_end;
+    int32_t pitch;          /* Q30 sweep state, 1.0 -> 0 */
+    int32_t pitch_coef;     /* Q30 */
+    uint32_t block;         /* coefficient update period, samples */
+    uint32_t countdown;
+};
+
+void kr55_resonator_init(struct kr55_resonator *res,
+                         uint32_t f_start_hz, uint32_t f_end_hz,
+                         uint32_t pitch_us, uint32_t decay_us,
+                         uint32_t block, uint32_t sample_rate);
+void kr55_resonator_trigger(struct kr55_resonator *res);
+int32_t kr55_resonator_process(struct kr55_resonator *res,
+                               int32_t excite_q31);
 
 /* End gate: a threshold comparator followed by a one-pole release and a voice
  * idle flag. The input is a Q30 level. While the level is at or above the

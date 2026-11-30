@@ -526,6 +526,268 @@ static int command_noise(void)
     return failures == 0 ? 0 : 1;
 }
 
+/* Two-stage envelope timing against the analytic sum of two exponentials.
+ * The envelope is Q30; its rate helpers are fit parameters, so the analytic
+ * model is built from the same coefficients with a real-valued recurrence. */
+static int command_env(void)
+{
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const int32_t half = KR55_Q30_ONE / 2;
+    struct kr55_env2 env;
+    int32_t peak = 0;
+    long t20 = -1;
+    long t40 = -1;
+    long n_t20 = -1;
+    long n_t40 = -1;
+    double cf;
+    double cs;
+    double peak_d;
+    double v;
+    long n;
+
+    kr55_env2_set_times(&env, 25000u, 100000u, half, half, fs);
+    kr55_env2_trigger(&env);
+
+    for (n = 0; n < (long)fs; n++) {
+        int32_t value = kr55_env2_process(&env);
+
+        if (value > peak) {
+            peak = value;
+        }
+        if ((t20 < 0) && ((int64_t)value * 10 <= (int64_t)peak)) {
+            t20 = n;
+        }
+        if ((t40 < 0) && ((int64_t)value * 100 <= (int64_t)peak)) {
+            t40 = n;
+        }
+    }
+
+    if (peak <= 0) {
+        fail("the two-stage envelope never produced a level");
+        return 1;
+    }
+
+    /* Rebuild the same envelope in double precision from the coefficients. */
+    cf = (double)env.fast_coef / (double)KR55_Q30_ONE;
+    cs = (double)env.slow_coef / (double)KR55_Q30_ONE;
+    peak_d = 2.0 * (double)half / (double)KR55_Q30_ONE;
+    for (n = 0; n < (long)fs; n++) {
+        double f = pow(1.0 - cf, (double)n);
+        double s = pow(1.0 - cs, (double)n);
+
+        v = 0.5 * peak_d * f + 0.5 * peak_d * s;
+        if ((n_t20 < 0) && (v * 10.0 <= peak_d)) {
+            n_t20 = n;
+        }
+        if ((n_t40 < 0) && (v * 100.0 <= peak_d)) {
+            n_t40 = n;
+        }
+    }
+
+    if ((t20 < 0) || (n_t20 < 0)) {
+        fail("the two-stage envelope never reached T20");
+        return 1;
+    }
+
+    printf("env T20: measured %ld samples, analytic %ld samples\n", t20, n_t20);
+    if (labs(t20 - n_t20) > (n_t20 / 50 + 2)) {
+        fail("the envelope T20 misses the analytic sum by more than 2 %");
+    } else {
+        ok("the two-stage envelope T20 matches the analytic sum");
+    }
+
+    if ((t40 >= 0) && (n_t40 >= 0)) {
+        printf("env T40: measured %ld samples, analytic %ld samples\n",
+               t40, n_t40);
+        if (labs(t40 - n_t40) > (n_t40 / 50 + 2)) {
+            fail("the envelope T40 misses the analytic sum by more than 2 %");
+        } else {
+            ok("the two-stage envelope T40 matches the analytic sum");
+        }
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
+/* End gate: below-threshold stays closed, above-threshold opens, and the
+ * release closes and idles the voice. */
+static int command_gate(void)
+{
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const int32_t threshold = KR55_Q30_ONE / 10;
+    const uint32_t release_us = 2000u;
+    struct kr55_end_gate gate;
+    int32_t level;
+    int opened = 1;
+    long n_close = -1;
+    long limit = (long)(fs / 20u);
+    long n;
+
+    kr55_end_gate_init(&gate, threshold, release_us, fs);
+
+    /* Idle voice ignores a below-threshold input. */
+    level = kr55_end_gate_process(&gate, threshold / 4);
+    if ((level != 0) || (gate.idle == 0)) {
+        fail("the end gate opened below its threshold");
+    } else {
+        ok("the end gate stays closed below its threshold");
+    }
+
+    /* Hold above the threshold; the gate must open and stay open. */
+    for (n = 0; n < 100; n++) {
+        level = kr55_end_gate_process(&gate, threshold * 2);
+        if (level != KR55_Q30_ONE) {
+            opened = 0;
+        }
+    }
+    if (!opened || (gate.idle != 0)) {
+        fail("the end gate did not hold open above its threshold");
+    } else {
+        ok("the end gate opens and holds above its threshold");
+    }
+
+    /* Release to zero: it must reach silence and idle within a bounded time. */
+    for (n = 0; n < limit; n++) {
+        level = kr55_end_gate_process(&gate, 0);
+        if (level == 0) {
+            n_close = n;
+            break;
+        }
+    }
+
+    if (n_close < 0) {
+        printf("FAIL: the end gate did not close within %ld samples\n", limit);
+        failures++;
+    } else if (gate.idle == 0) {
+        fail("the end gate reached zero without idling the voice");
+    } else {
+        printf("ok  : the end gate closes and idles after %ld samples\n",
+               n_close);
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
+/* Body model: the swept oscillator must follow 54 + 5*exp(-t/0.025) Hz, the
+ * envelope must decay, and the optional resonator must ring at its frequency. */
+static int command_body(void)
+{
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const uint32_t f_start = 59u;
+    const uint32_t f_end = 54u;
+    const uint32_t pitch_us = 25000u;
+    const int32_t half = KR55_Q30_ONE / 2;
+    struct kr55_body body;
+    double worst_cents = 0.0;
+    long n;
+    long sweep_frames = (long)(fs * 150u / 1000u);
+    int nonzero = 0;
+
+    kr55_body_init(&body, f_start, f_end, pitch_us, 25000u, 100000u,
+                   half, half, fs);
+    kr55_body_trigger(&body);
+
+    for (n = 0; n < sweep_frames; n++) {
+        uint32_t before = body.osc.phase;
+        uint32_t inc;
+        double f_meas;
+        double t = (double)n / (double)fs;
+        double f_want;
+        double cents;
+        int32_t out = kr55_body_process(&body);
+
+        if (out != 0) {
+            nonzero++;
+        }
+
+        inc = (body.osc.phase - before) & KR55_PHASE_MASK;
+        f_meas = (double)inc * (double)fs / 268435456.0;
+        f_want = 54.0 + 5.0 * exp(-t / 0.025);
+
+        cents = 1200.0 * log(f_meas / f_want) / log(2.0);
+        if (fabs(cents) > worst_cents) {
+            worst_cents = fabs(cents);
+        }
+    }
+
+    if (nonzero == 0) {
+        fail("the body model produced no signal");
+    } else {
+        ok("the body model produces a signal while it sweeps");
+    }
+
+    printf("body pitch: worst deviation %.3f cents over %ld samples\n",
+           worst_cents, sweep_frames);
+    if (worst_cents > 5.0) {
+        fail("the swept oscillator misses the intended Hz trajectory");
+    } else {
+        ok("the swept oscillator follows the intended Hz trajectory");
+    }
+
+    /* The envelope must empty the body within a couple of seconds. */
+    for (n = 0; n < (long)fs * 3; n++) {
+        (void)kr55_body_process(&body);
+        if (kr55_body_idle(&body)) {
+            break;
+        }
+    }
+    if (!kr55_body_idle(&body)) {
+        fail("the body model never idles");
+    } else {
+        printf("ok  : the body model idles after %ld samples in total\n",
+               sweep_frames + n);
+    }
+
+    /* Optional resonator: an impulse at 484 Hz must ring at 484 Hz. */
+    {
+        struct kr55_resonator res;
+        double prev = 0.0;
+        double first_cross = -1.0;
+        double last_cross = -1.0;
+        long crossings = 0;
+        double freq;
+        long start = 2000;
+        long stop = 20000;
+
+        kr55_resonator_init(&res, 484u, 484u, 0u, 100000u, 32u, fs);
+        kr55_resonator_trigger(&res);
+
+        for (n = 0; n < stop; n++) {
+            int32_t y = kr55_resonator_process(
+                &res, (n == 0) ? INT32_MAX : 0);
+            double cur = (double)y;
+
+            if ((n >= start) && (prev <= 0.0) && (cur > 0.0)) {
+                double frac = -prev / (cur - prev);
+                double t = (double)(n - 1) + frac;
+
+                if (first_cross < 0.0) {
+                    first_cross = t;
+                } else {
+                    last_cross = t;
+                }
+                crossings++;
+            }
+            prev = cur;
+        }
+
+        if (crossings < 10) {
+            fail("the resonator did not ring");
+        } else {
+            freq = (double)(crossings - 1) * (double)fs
+                   / (last_cross - first_cross);
+            printf("resonator ring: %.1f Hz (target 484 Hz)\n", freq);
+            if ((freq < 474.0) || (freq > 494.0)) {
+                fail("the resonator rings at the wrong frequency");
+            } else {
+                ok("the optional resonator rings at its configured frequency");
+            }
+        }
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
 static int command_silence(const char *path)
 {
     krypton_context ctx = krypton_create_context(KRYPTON_DEFAULT_SAMPLE_RATE);
@@ -582,6 +844,9 @@ static void usage(const char *program)
            "                     rejection\n"
            "  --cowbell-src      confirm the Ring2 716/3826 sum/difference set\n"
            "  --noise            confirm the red-noise 3-8 kHz band is not starved\n"
+           "  --env              verify the two-stage envelope against its model\n"
+           "  --gate             verify the end gate opens, closes and idles\n"
+           "  --body             verify the swept body model and the resonator\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
            "  --help             this text\n");
@@ -616,6 +881,15 @@ int main(int argc, char **argv)
     }
     if (strcmp(command, "--noise") == 0) {
         return command_noise();
+    }
+    if (strcmp(command, "--env") == 0) {
+        return command_env();
+    }
+    if (strcmp(command, "--gate") == 0) {
+        return command_gate();
+    }
+    if (strcmp(command, "--body") == 0) {
+        return command_body();
     }
     if (strcmp(command, "--silence") == 0) {
         if (argc > 2) {

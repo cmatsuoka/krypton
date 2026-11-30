@@ -9,7 +9,10 @@
  * New in this project:
  *   - the two-stage exponential envelope (kr55_env2),
  *   - the end gate (kr55_end_gate),
- *   - the asymmetric kick saturator (kr55_kick_saturate).
+ *   - the asymmetric kick saturator (kr55_kick_saturate),
+ *   - the swept sine body model and its optional two-pole resonator
+ *     (kr55_body, kr55_resonator), with the true-time-constant coefficient
+ *     helper they share (kr55_one_pole_coef_us).
  *
  * All samples are Q31. Envelope values and filter coefficients are Q30,
  * because both need values slightly outside [-1, 1).
@@ -25,13 +28,21 @@
 #define ENV_DECAY_TARGET (-(Q30_ONE / 9))
 #define ENV_HOLD_TARGET Q30_ONE
 
+/* Phase increment for a frequency in Hz. The single rounding rule every
+ * frequency setting in the library shares, so oscillator and body increments
+ * cannot drift apart. */
+static uint32_t hz_to_inc(uint32_t freq_hz, uint32_t sample_rate)
+{
+    uint64_t numerator = ((uint64_t)freq_hz << 28) + (sample_rate / 2u);
+
+    return (uint32_t)(numerator / sample_rate);
+}
+
 /* Phase increment for a frequency in Hz. */
 void kr55_osc_set_freq(struct kr55_osc *osc, uint32_t freq_hz,
                        uint32_t sample_rate)
 {
-    uint64_t numerator = ((uint64_t)freq_hz << 28) + (sample_rate / 2u);
-
-    osc->inc = (uint32_t)(numerator / sample_rate);
+    osc->inc = hz_to_inc(freq_hz, sample_rate);
 }
 
 int32_t kr55_sine_sample(const struct kr55_osc *osc)
@@ -48,6 +59,31 @@ int32_t kr55_env_coef_us(uint32_t time_us, uint32_t sample_rate)
     int64_t numerator = (int64_t)2500000 * (int64_t)Q30_ONE;
     int64_t coef = numerator / denominator;
 
+    if (coef > (int64_t)Q30_ONE) {
+        coef = Q30_ONE;
+    }
+    if (coef < 0) {
+        coef = 0;
+    }
+    return (int32_t)coef;
+}
+
+/* One-pole coefficient for a literal time constant, coef = 1 - exp(-1/(tau*fs)).
+ * For the voice lengths here the first-order form 1/(tau*fs) is within a
+ * fraction of a cent, and it avoids exp() at setup just as the envelope helper
+ * does. A zero time constant means no sweep/decay: the coefficient is unity so
+ * the state reaches zero in one step. */
+int32_t kr55_one_pole_coef_us(uint32_t tau_us, uint32_t sample_rate)
+{
+    int64_t denominator = (int64_t)tau_us * (int64_t)sample_rate;
+    int64_t numerator = (int64_t)1000000 * (int64_t)Q30_ONE;
+    int64_t coef;
+
+    if (denominator <= 0) {
+        return Q30_ONE;
+    }
+
+    coef = numerator / denominator;
     if (coef > (int64_t)Q30_ONE) {
         coef = Q30_ONE;
     }
@@ -172,6 +208,152 @@ int32_t kr55_env2_process(struct kr55_env2 *env)
 uint8_t kr55_env2_idle(const struct kr55_env2 *env)
 {
     return (uint8_t)((env->fast == 0) && (env->slow == 0));
+}
+
+/* Phase increment for the current pitch-sweep state, interpolated between the
+ * start and end increments. */
+static uint32_t body_inc(const struct kr55_body *body)
+{
+    int64_t span = (int64_t)body->inc_start - (int64_t)body->inc_end;
+
+    return (uint32_t)((int64_t)body->inc_end
+                      + ((span * (int64_t)body->pitch) >> 30));
+}
+
+void kr55_body_init(struct kr55_body *body,
+                    uint32_t f_start_hz, uint32_t f_end_hz,
+                    uint32_t pitch_us,
+                    uint32_t fast_us, uint32_t slow_us,
+                    int32_t fast_amp_q30, int32_t slow_amp_q30,
+                    uint32_t sample_rate)
+{
+    body->osc.phase = 0;
+    body->inc_end = hz_to_inc(f_end_hz, sample_rate);
+
+    if (pitch_us == 0u) {
+        /* No sweep: pin the start increment to the settled one. */
+        body->inc_start = body->inc_end;
+        body->pitch = 0;
+        body->pitch_coef = 0;
+    } else {
+        body->inc_start = hz_to_inc(f_start_hz, sample_rate);
+        body->pitch = 0;
+        body->pitch_coef = kr55_one_pole_coef_us(pitch_us, sample_rate);
+    }
+
+    kr55_env2_set_times(&body->env, fast_us, slow_us,
+                        fast_amp_q30, slow_amp_q30, sample_rate);
+}
+
+void kr55_body_trigger(struct kr55_body *body)
+{
+    body->osc.phase = 0;
+    body->pitch = Q30_ONE;
+    kr55_env2_trigger(&body->env);
+}
+
+int32_t kr55_body_process(struct kr55_body *body)
+{
+    uint32_t inc = body_inc(body);
+    int32_t sine = kr55_q15_to_q31(kr55_sine_interp(body->osc.phase));
+    int32_t env = kr55_env2_process(&body->env);
+    int32_t dec;
+
+    body->osc.phase = (body->osc.phase + inc) & KR55_PHASE_MASK;
+
+    /* Advance the pitch one-pole toward the settled frequency. The product is
+     * widened inside kr55_mul_q30, and a tail that rounds to zero snaps shut
+     * so the sweep finishes exactly. A zero rate means no sweep. */
+    if (body->pitch_coef != 0) {
+        dec = kr55_mul_q30(body->pitch, body->pitch_coef);
+        body->pitch = (dec == 0) ? 0 : body->pitch - dec;
+    }
+
+    return kr55_mul_q30_q31(env, sine);
+}
+
+uint8_t kr55_body_idle(const struct kr55_body *body)
+{
+    return kr55_env2_idle(&body->env);
+}
+
+/* Update the resonator coefficients from the current pitch. Called at block
+ * rate only, so a swept body does not pay for the sine lookup per sample. */
+static void resonator_update(struct kr55_resonator *res)
+{
+    uint32_t inc = (uint32_t)((int64_t)res->inc_end
+        + ((((int64_t)res->inc_start - (int64_t)res->inc_end)
+            * (int64_t)res->pitch) >> 30));
+    /* cos(w0) = 1 - 2*sin^2(w0/2). Near a low resonance the direct cosine is
+     * close to 1, where a Q15 sine lookup loses enough precision to detune the
+     * ring by several cents; the half-angle form keeps the accuracy because
+     * sin(w0/2) is small and well resolved by the table. */
+    int32_t sin_half = (int32_t)kr55_sine_interp(inc / 2u) * 32768;
+    int32_t sin2 = kr55_mul_q30(sin_half, sin_half);
+    int32_t cos30 = kr55_sat_i64_to_i32((int64_t)Q30_ONE - 2LL * sin2);
+    int64_t a1 = 2LL * (int64_t)kr55_mul_q30(res->r, cos30);
+
+    res->a1 = kr55_sat_i64_to_i32(a1);
+    res->a2 = -kr55_mul_q30(res->r, res->r);
+}
+
+void kr55_resonator_init(struct kr55_resonator *res,
+                         uint32_t f_start_hz, uint32_t f_end_hz,
+                         uint32_t pitch_us, uint32_t decay_us,
+                         uint32_t block, uint32_t sample_rate)
+{
+    res->inc_end = hz_to_inc(f_end_hz, sample_rate);
+    res->inc_start = (pitch_us == 0u)
+                         ? res->inc_end
+                         : hz_to_inc(f_start_hz, sample_rate);
+    res->pitch = 0;
+    res->pitch_coef = (pitch_us == 0u)
+                          ? 0
+                          : kr55_one_pole_coef_us(pitch_us, sample_rate);
+
+    res->r = Q30_ONE - kr55_one_pole_coef_us(decay_us, sample_rate);
+    res->r = kr55_clamp_i32(res->r, 0, Q30_ONE);
+    res->gain = Q30_ONE - res->r;
+
+    res->block = (block == 0u) ? 32u : block;
+    res->countdown = 0;
+    res->y1 = 0;
+    res->y2 = 0;
+    resonator_update(res);
+}
+
+void kr55_resonator_trigger(struct kr55_resonator *res)
+{
+    res->pitch = Q30_ONE;
+    res->countdown = 0;
+    res->y1 = 0;
+    res->y2 = 0;
+}
+
+int32_t kr55_resonator_process(struct kr55_resonator *res, int32_t excite_q31)
+{
+    int64_t acc;
+    int32_t dec;
+
+    if (res->countdown == 0u) {
+        resonator_update(res);
+        res->countdown = res->block;
+    }
+    res->countdown--;
+
+    acc = (int64_t)kr55_mul_q30_q31(res->gain, excite_q31)
+        + (int64_t)kr55_mul_q30_q31(res->a1, res->y1)
+        + (int64_t)kr55_mul_q30_q31(res->a2, res->y2);
+
+    res->y2 = res->y1;
+    res->y1 = kr55_sat_i64_to_i32(acc);
+
+    if (res->pitch_coef != 0) {
+        dec = kr55_mul_q30(res->pitch, res->pitch_coef);
+        res->pitch = (dec == 0) ? 0 : res->pitch - dec;
+    }
+
+    return res->y1;
 }
 
 /* End gate: open to unity while the input level is above the threshold, then
