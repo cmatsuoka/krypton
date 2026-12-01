@@ -1,0 +1,8 @@
+build/
+lib/
+local/
+*.o
+*.a
+*.so
+*.wav
+krypton_test
