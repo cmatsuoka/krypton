@@ -138,6 +138,7 @@ struct kr55_env2 {
     int32_t slow_amp;       /* Q30 amplitude of the slow term */
     int32_t attack_coef;    /* Q30 attack ramp rate, Q30_ONE disables */
     int32_t attack;         /* Q30 attack ramp state, 0 -> 1 */
+    int32_t level;          /* Q30 pre-attack level cached by process() */
 };
 
 void kr55_env2_set_times(struct kr55_env2 *env,
@@ -149,7 +150,9 @@ void kr55_env2_set_attack(struct kr55_env2 *env, uint32_t attack_us,
 void kr55_env2_trigger(struct kr55_env2 *env);
 int32_t kr55_env2_process(struct kr55_env2 *env);
 /* The envelope level without the attack ramp (fast + slow, Q30), for end
- * gates and idle logic that must not see the muted first samples. */
+ * gates and idle logic that must not see the muted first samples. The value
+ * is cached by kr55_env2_process(), so callers that need both the ramped
+ * output and the level pay for the two-stage sum only once. */
 int32_t kr55_env2_level(const struct kr55_env2 *env);
 uint8_t kr55_env2_idle(const struct kr55_env2 *env);
 

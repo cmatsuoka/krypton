@@ -176,6 +176,7 @@ void kr55_env2_set_times(struct kr55_env2 *env,
     env->slow = 0;
     env->attack = 0;
     env->attack_coef = Q30_ONE;
+    env->level = 0;
 }
 
 /* Attack ramp rate: a true one-pole time constant via the literal helper, so
@@ -199,6 +200,7 @@ void kr55_env2_trigger(struct kr55_env2 *env)
     env->fast = Q30_ONE;
     env->slow = Q30_ONE;
     env->attack = 0;
+    env->level = kr55_sat_add_q30(env->fast_amp, env->slow_amp);
 }
 
 int32_t kr55_env2_process(struct kr55_env2 *env)
@@ -206,6 +208,7 @@ int32_t kr55_env2_process(struct kr55_env2 *env)
     int32_t dec;
     int32_t fast_term;
     int32_t slow_term;
+    int32_t level;
 
     /* One-pole decay toward zero: value -= value * coef. The state x rate
      * product stays in int64_t inside kr55_mul_q30. Once the product rounds
@@ -230,18 +233,18 @@ int32_t kr55_env2_process(struct kr55_env2 *env)
     }
 
     /* The sum can reach 2.0 in Q30; int32_t saturates at the top of that
-     * range. */
-    return kr55_mul_q30(kr55_sat_add_q30(fast_term, slow_term), env->attack);
+     * range. The un-ramped level is cached for the end gates. */
+    level = kr55_sat_add_q30(fast_term, slow_term);
+    env->level = level;
+    return kr55_mul_q30(level, env->attack);
 }
 
 /* Pre-attack envelope level (fast + slow), the input end gates and idle logic
- * see, so a voice is not judged "silent" during its own attack. */
+ * see, so a voice is not judged "silent" during its own attack. It was computed
+ * by the last kr55_env2_process() call. */
 int32_t kr55_env2_level(const struct kr55_env2 *env)
 {
-    int32_t fast_term = kr55_mul_q30(env->fast, env->fast_amp);
-    int32_t slow_term = kr55_mul_q30(env->slow, env->slow_amp);
-
-    return kr55_sat_add_q30(fast_term, slow_term);
+    return env->level;
 }
 
 uint8_t kr55_env2_idle(const struct kr55_env2 *env)
@@ -253,10 +256,14 @@ uint8_t kr55_env2_idle(const struct kr55_env2 *env)
  * start and end increments. */
 static uint32_t body_inc(const struct kr55_body *body)
 {
-    int64_t span = (int64_t)body->inc_start - (int64_t)body->inc_end;
+    int64_t span;
 
-    return (uint32_t)((int64_t)body->inc_end
-                      + ((span * (int64_t)body->pitch) >> 30));
+    if (body->pitch == 0) {
+        return body->inc_end;
+    }
+    span = (int64_t)body->inc_start - (int64_t)body->inc_end;
+
+    return (uint32_t)((int64_t)body->inc_end + ((span * body->pitch) >> 30));
 }
 
 void kr55_body_init(struct kr55_body *body,
@@ -279,7 +286,6 @@ void kr55_body_init(struct kr55_body *body,
         body->pitch = 0;
         body->pitch_coef = kr55_one_pole_coef_us(pitch_us, sample_rate);
     }
-
     kr55_env2_set_times(&body->env, fast_us, slow_us,
                         fast_amp_q30, slow_amp_q30, sample_rate);
     kr55_env2_set_attack(&body->env, attack_us, sample_rate);
@@ -303,8 +309,9 @@ int32_t kr55_body_process(struct kr55_body *body)
 
     /* Advance the pitch one-pole toward the settled frequency. The product is
      * widened inside kr55_mul_q30, and a tail that rounds to zero snaps shut
-     * so the sweep finishes exactly. A zero rate means no sweep. */
-    if (body->pitch_coef != 0) {
+     * so the sweep finishes exactly. A zero rate or a settled sweep means no
+     * more work. */
+    if ((body->pitch != 0) && (body->pitch_coef != 0)) {
         dec = kr55_mul_q30(body->pitch, body->pitch_coef);
         body->pitch = (dec == 0) ? 0 : body->pitch - dec;
     }
@@ -388,7 +395,7 @@ int32_t kr55_resonator_process(struct kr55_resonator *res, int32_t excite_q31)
     res->y2 = res->y1;
     res->y1 = kr55_sat_i64_to_i32(acc);
 
-    if (res->pitch_coef != 0) {
+    if ((res->pitch != 0) && (res->pitch_coef != 0)) {
         dec = kr55_mul_q30(res->pitch, res->pitch_coef);
         res->pitch = (dec == 0) ? 0 : res->pitch - dec;
     }
@@ -441,9 +448,28 @@ int32_t kr55_end_gate_process(struct kr55_end_gate *gate, int32_t level_q30)
 /* Turn a frequency into a table phase for the coefficient calculators. */
 static uint32_t filter_phase(uint32_t freq_hz, uint32_t sample_rate)
 {
-    uint64_t numerator = ((uint64_t)freq_hz << 28) + (sample_rate / 2u);
+    return hz_to_inc(freq_hz, sample_rate) & KR55_PHASE_MASK;
+}
 
-    return (uint32_t)(numerator / sample_rate) & KR55_PHASE_MASK;
+/* The RBJ designs share all of their trigonometry and their two normalising
+ * divisions; only the numerator shape changes between low-pass, high-pass and
+ * band-pass. Compute the common terms once here. */
+static void biquad_common(uint32_t freq_hz, uint32_t res_q88,
+                          uint32_t sample_rate,
+                          int32_t *cos30_out, int32_t *alpha_out,
+                          int32_t *k_out, int32_t *c_out)
+{
+    uint32_t phase = filter_phase(freq_hz, sample_rate);
+    int32_t sin30 = (int32_t)kr55_sine_interp(phase) * 32768;
+    int32_t cos30 = (int32_t)kr55_sine_interp(
+        (phase + 0x04000000u) & KR55_PHASE_MASK) * 32768;
+    int64_t alpha = ((int64_t)sin30 * 128) / (int64_t)res_q88;
+    int64_t k = ((int64_t)Q30_ONE * Q30_ONE) / ((int64_t)Q30_ONE + alpha);
+
+    *cos30_out = cos30;
+    *alpha_out = (int32_t)alpha;
+    *k_out = (int32_t)k;
+    *c_out = kr55_mul_q30(cos30, (int32_t)k);
 }
 
 void kr55_biquad_clear(struct kr55_biquad *filter)
@@ -460,27 +486,23 @@ void kr55_biquad_set_highpass_coeffs(struct kr55_biquad *filter,
                                      uint32_t freq_hz,
                                      uint32_t sample_rate)
 {
-    const int32_t q88 = 181; /* 1/sqrt(2), rounded to Q8.8 */
-    uint32_t phase = filter_phase(freq_hz, sample_rate);
-    int32_t sin30 = (int32_t)kr55_sine_interp(phase) * 32768;
-    int32_t cos30 = (int32_t)kr55_sine_interp(
-        (phase + 0x04000000u) & KR55_PHASE_MASK) * 32768;
-    int64_t alpha = ((int64_t)sin30 * 128) / q88;
-    int64_t k;
+    const uint32_t q88 = 181u; /* 1/sqrt(2), rounded to Q8.8 */
+    int32_t cos30;
+    int32_t alpha;
+    int32_t k;
+    int32_t c;
     int32_t half_sum;
     int32_t b0;
-    int32_t c;
 
-    k = ((int64_t)Q30_ONE * Q30_ONE) / ((int64_t)Q30_ONE + alpha);
+    biquad_common(freq_hz, q88, sample_rate, &cos30, &alpha, &k, &c);
     half_sum = (int32_t)(((int64_t)Q30_ONE + cos30) / 2);
-    b0 = kr55_mul_q30(half_sum, (int32_t)k);
-    c = kr55_mul_q30(cos30, (int32_t)k);
+    b0 = kr55_mul_q30(half_sum, k);
 
     filter->b0 = b0;
     filter->b1 = (int32_t)(-2LL * b0);
     filter->b2 = b0;
     filter->a1 = (int32_t)(-2LL * c);
-    filter->a2 = kr55_mul_q30(Q30_ONE - (int32_t)alpha, (int32_t)k);
+    filter->a2 = kr55_mul_q30(Q30_ONE - alpha, k);
 }
 
 void kr55_biquad_set_highpass(struct kr55_biquad *filter,
@@ -497,32 +519,27 @@ void kr55_biquad_set_bandpass_coeffs(struct kr55_biquad *filter,
                                      uint32_t res_q88,
                                      uint32_t sample_rate)
 {
-    uint32_t phase = filter_phase(freq_hz, sample_rate);
-    int32_t sin30 = (int32_t)kr55_sine_interp(phase) * 32768;
-    int32_t cos30 = (int32_t)kr55_sine_interp(
-        (phase + 0x04000000u) & KR55_PHASE_MASK) * 32768;
-    int64_t alpha;
-    int64_t k;
+    int32_t cos30;
+    int32_t alpha;
+    int32_t k;
+    int32_t c;
     int32_t qa;
     int32_t b0;
-    int32_t c;
 
     /* A zero resonance would divide by zero below. */
     if (res_q88 == 0u) {
         res_q88 = 1u;
     }
 
-    alpha = ((int64_t)sin30 * 128) / (int64_t)res_q88;
-    k = ((int64_t)Q30_ONE * Q30_ONE) / ((int64_t)Q30_ONE + alpha);
+    biquad_common(freq_hz, res_q88, sample_rate, &cos30, &alpha, &k, &c);
     qa = (int32_t)(((int64_t)res_q88 * alpha) / 256);
-    b0 = kr55_mul_q30(qa, (int32_t)k);
-    c = kr55_mul_q30(cos30, (int32_t)k);
+    b0 = kr55_mul_q30(qa, k);
 
     filter->b0 = b0;
     filter->b1 = 0;
     filter->b2 = -b0;
     filter->a1 = (int32_t)(-2LL * c);
-    filter->a2 = kr55_mul_q30(Q30_ONE - (int32_t)alpha, (int32_t)k);
+    filter->a2 = kr55_mul_q30(Q30_ONE - alpha, k);
 }
 
 void kr55_biquad_set_bandpass(struct kr55_biquad *filter,
@@ -540,27 +557,23 @@ void kr55_biquad_set_lowpass_coeffs(struct kr55_biquad *filter,
                                     uint32_t freq_hz,
                                     uint32_t sample_rate)
 {
-    const int32_t q88 = 181; /* 1/sqrt(2), rounded to Q8.8 */
-    uint32_t phase = filter_phase(freq_hz, sample_rate);
-    int32_t sin30 = (int32_t)kr55_sine_interp(phase) * 32768;
-    int32_t cos30 = (int32_t)kr55_sine_interp(
-        (phase + 0x04000000u) & KR55_PHASE_MASK) * 32768;
-    int64_t alpha = ((int64_t)sin30 * 128) / q88;
-    int64_t k;
+    const uint32_t q88 = 181u; /* 1/sqrt(2), rounded to Q8.8 */
+    int32_t cos30;
+    int32_t alpha;
+    int32_t k;
+    int32_t c;
     int32_t half_sum;
     int32_t b0;
-    int32_t c;
 
-    k = ((int64_t)Q30_ONE * Q30_ONE) / ((int64_t)Q30_ONE + alpha);
+    biquad_common(freq_hz, q88, sample_rate, &cos30, &alpha, &k, &c);
     half_sum = (int32_t)(((int64_t)Q30_ONE - cos30) / 2);
-    b0 = kr55_mul_q30(half_sum, (int32_t)k);
-    c = kr55_mul_q30(cos30, (int32_t)k);
+    b0 = kr55_mul_q30(half_sum, k);
 
     filter->b0 = b0;
     filter->b1 = (int32_t)(2LL * b0);
     filter->b2 = b0;
     filter->a1 = (int32_t)(-2LL * c);
-    filter->a2 = kr55_mul_q30(Q30_ONE - (int32_t)alpha, (int32_t)k);
+    filter->a2 = kr55_mul_q30(Q30_ONE - alpha, k);
 }
 
 void kr55_biquad_set_lowpass(struct kr55_biquad *filter,

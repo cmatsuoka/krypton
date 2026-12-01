@@ -552,6 +552,9 @@ int32_t kr55_voice_process(struct kr55_voice *voice,
     }
 
     /* The fixed per-voice trim keeps the hardware's resistor-weighted summing
-     * balance; unity is the identity. */
+     * balance; unity is the identity, so skip the multiply for it. */
+    if (voice->trim_q16 == KR55_Q16_ONE) {
+        return out;
+    }
     return kr55_sat_i64_to_i32(kr55_mul_q31_gain(out, voice->trim_q16));
 }

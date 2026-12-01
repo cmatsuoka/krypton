@@ -106,8 +106,6 @@ static void kr55_buses_im_lp_init(struct kr55_buses *buses,
 {
     kr55_biquad_set_lowpass(&buses->ring1_im_lp1, 20500u, sample_rate * 2u);
     kr55_biquad_set_lowpass(&buses->ring1_im_lp2, 20500u, sample_rate * 2u);
-    kr55_biquad_clear(&buses->ring1_im_lp1);
-    kr55_biquad_clear(&buses->ring1_im_lp2);
     buses->ring1_im_prev = 0;
 }
 

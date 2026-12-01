@@ -134,7 +134,9 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
         kr55_buses_process(&ctx->buses, &bus);
 
         for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
-            mix += (int64_t)kr55_voice_process(&ctx->voices[v], &bus);
+            if (ctx->voices[v].active != 0) {
+                mix += (int64_t)kr55_voice_process(&ctx->voices[v], &bus);
+            }
         }
 
         mono = kr55_sat_i64_to_i32(mix);

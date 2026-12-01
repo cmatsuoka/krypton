@@ -45,6 +45,28 @@
 #define KR55_SNARE_SOFT_DIV 10
 #define KR55_SNARE_SAT_Q30 ((int32_t)(((int64_t)500 * KR55_Q30_ONE) / 1000))
 
+/* Snare rattle and conga attack: the shared noise bus through a per-voice
+ * filter and envelope, scaled by the voice's fixed noise gain. */
+static int32_t shaped_noise(struct kr55_voice *voice, struct kr55_env2 *env,
+                            struct kr55_biquad *filter,
+                            const struct kr55_bus_frame *bus,
+                            int use_raw_noise)
+{
+    int32_t noise = 0;
+    int32_t env_value;
+    int32_t shaped;
+
+    if (bus != 0) {
+        noise = kr55_biquad_process(filter, use_raw_noise ? bus->noise_raw
+                                                          : bus->noise);
+    }
+    env_value = kr55_env2_process(env);
+
+    shaped = kr55_mul_q30_q31(env_value, noise);
+    return kr55_sat_i64_to_i32(kr55_mul_q31_gain(shaped,
+                                                 voice->rattle_gain_q16));
+}
+
 void kr55_engine_kick_trigger(struct kr55_voice *voice)
 {
     kr55_body_trigger(&voice->body);
@@ -85,8 +107,6 @@ void kr55_engine_snare_trigger(struct kr55_voice *voice)
 int32_t kr55_engine_snare_process(struct kr55_voice *voice,
                                   const struct kr55_bus_frame *bus)
 {
-    int32_t noise = 0;
-    int32_t noise_env;
     int32_t rattle;
     int32_t gate;
     int64_t body64;
@@ -97,15 +117,7 @@ int32_t kr55_engine_snare_process(struct kr55_voice *voice,
 
     int32_t body = kr55_body_process(&voice->body);
 
-    if (bus != 0) {
-        noise = kr55_biquad_process(&voice->noise_hp, bus->noise_raw);
-    }
-
-    noise_env = kr55_env2_process(&voice->noise_env);
-
-    rattle = kr55_mul_q30_q31(noise_env, noise);
-    rattle = kr55_sat_i64_to_i32(kr55_mul_q31_gain(rattle,
-                                                   voice->rattle_gain_q16));
+    rattle = shaped_noise(voice, &voice->noise_env, &voice->noise_hp, bus, 1);
 
     /* Mix in int64_t: the rattle overdrive is allowed past unity so the
      * shaper sees the same crest the hardware's diode stage sees. */
@@ -153,19 +165,10 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
                                   const struct kr55_bus_frame *bus)
 {
     int32_t body = kr55_body_process(&voice->body);
-    int32_t noise = 0;
-    int32_t noise_env;
     int32_t attack;
     int64_t mixed;
 
-    if (bus != 0) {
-        noise = kr55_biquad_process(&voice->out_lp, bus->noise);
-    }
-    noise_env = kr55_env2_process(&voice->noise_env);
-
-    attack = kr55_mul_q30_q31(noise_env, noise);
-    attack = kr55_sat_i64_to_i32(kr55_mul_q31_gain(attack,
-                                                  voice->rattle_gain_q16));
+    attack = shaped_noise(voice, &voice->noise_env, &voice->out_lp, bus, 0);
 
     mixed = kr55_mul_q31_gain(body, voice->body_gain_q16)
           + (int64_t)attack;
@@ -237,15 +240,12 @@ int32_t kr55_engine_rimshot_process(struct kr55_voice *voice,
 
     int32_t shaped;
     int32_t dry;
-    int64_t driven;
 
     voice->body.osc.phase = (phase + voice->body.inc_end) & KR55_PHASE_MASK;
 
     /* Clip the full-amplitude sine before the VCA, then add a dry feed so the
      * harmonic balance keeps the measured strong fundamental. */
-    driven = kr55_mul_q31_gain(sine, voice->shaper_drive_q16);
-    shaped = kr55_sat_i64_to_i32(kr55_mul_q31_gain(kr55_softclip_q31(driven),
-                                                   voice->shaper_scale_q16));
+    shaped = clip_shaped_body(voice, sine);
     dry = kr55_sat_i64_to_i32(kr55_mul_q31_gain(sine,
                                                 voice->body_gain_q16));
     body_out = kr55_mul_q30_q31(env, kr55_sat_i64_to_i32((int64_t)shaped
