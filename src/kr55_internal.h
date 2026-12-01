@@ -290,20 +290,32 @@ struct kr55_bus_frame {
 };
 
 /* Shared metallic and noise buses:
- *   Ring1 - six pulses XORed in three pairs and summed, then a ~5 kHz high-pass;
+ *   Ring1 - the three (high, low) oscillator pairs of the KLM-199 sheet,
+ *           each product sin(a_k)*(sin(b_k) + beta_k*sin(3 b_k)); their
+ *           weighted sum plus the cross-pair intermodulation (the pair
+ *           products and their derivative, the Q15 base-junction mix) and a
+ *           100 Hz DC-block high-pass;
  *   Ring2 - two pulses mixed dry with their XOR product, then a ~250 Hz
  *           high-pass;
  *   noise - xorshift32 through two cascaded one-pole low-passes ("red").
  * One of each is generated per sample and shared by every context that uses
  * the bus. */
 struct kr55_buses {
-    struct kr55_pulse ring1_osc[6];
+    struct kr55_osc ring1_a[3];
+    struct kr55_osc ring1_b[3];
+    uint32_t ring1_duty[3];
     struct kr55_pulse ring2_osc[2];
     struct kr55_biquad ring1_hp;
+    struct kr55_biquad ring1_im_lp1;
+    struct kr55_biquad ring1_im_lp2;
+    struct kr55_biquad ring1_noise_hp;
     struct kr55_biquad ring2_hp;
     uint32_t noise_state;
     int32_t noise_y1;
     int32_t noise_y2;
+    uint32_t ring1_p29_a[3];
+    uint32_t ring1_p29_b[3];
+    int64_t ring1_im_prev;
 };
 
 void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate);
@@ -343,6 +355,9 @@ enum kr55_engine {
     KR55_ENGINE_NONE = 0,
     KR55_ENGINE_KICK,
     KR55_ENGINE_SNARE,
+    KR55_ENGINE_CYMBAL,
+    KR55_ENGINE_CLOSED_HAT,
+    KR55_ENGINE_OPEN_HAT,
     KR55_ENGINE_CONGA,
     KR55_ENGINE_COWBELL,
     KR55_ENGINE_RIMSHOT,
@@ -370,6 +385,31 @@ struct kr55_voice {
     /* Cowbell: the shared Ring2 bus shaped by its own two-stage envelope and
      * bounded by the end gate. */
     struct kr55_env2 cowbell_env;
+
+    /* Metallic voices (cymbal and both hats): the shared Ring1 bus through a
+     * per-voice tone filter and VCA. The cymbal uses two independent VCAs (a
+     * fast "ting" and a slow filtered body) and a final high-pass; the hats
+     * use one two-stage envelope and a band-pass. The open hat is held open by
+     * a flip-flop: a later closed-hat trigger starts a short release on
+     * `cut_gain_q30`. */
+    struct kr55_env2 metal_fast;
+    struct kr55_env2 metal_slow;
+    struct kr55_biquad metal_tone;
+    struct kr55_biquad metal_hp;
+    int32_t metal_slow_gain_q16;
+    int32_t cut_gain_q30;
+    int32_t cut_coef_q30;
+    uint8_t cutting;
+
+    /* Open hat: the flip-flop holds the VCA at full gain for a short plateau
+     * (the reference's amplitude-modulated sustain), then `metal_slow` decays
+     * the tail. The attack ramp rises the output so the source's AM does not
+     * start at full scale. */
+    uint32_t metal_hold_remaining;
+    uint32_t metal_hold_samples;
+    int32_t metal_attack_q30;
+    int32_t metal_attack_coef_q30;
+    uint8_t metal_decay_started;
 
     /* Snare asymmetric saturator bias removal, output roll-off and end fade.
      * The conga reuses noise_env/out_lp/rattle_gain for its low-passed noise
@@ -431,6 +471,19 @@ int32_t kr55_engine_rimshot_process(struct kr55_voice *voice,
                                     const struct kr55_bus_frame *bus);
 void kr55_engine_claves_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_claves_process(struct kr55_voice *voice);
+void kr55_engine_cymbal_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_cymbal_process(struct kr55_voice *voice,
+                                   const struct kr55_bus_frame *bus);
+void kr55_engine_closed_hat_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_closed_hat_process(struct kr55_voice *voice,
+                                       const struct kr55_bus_frame *bus);
+void kr55_engine_open_hat_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_open_hat_process(struct kr55_voice *voice,
+                                     const struct kr55_bus_frame *bus);
+
+/* Close an open hat that is still ringing, the way a closed-hat hit closes the
+ * hardware's flip-flop. A no-op unless `voice` is an active open hat. */
+void kr55_voice_cut_open_hat(struct kr55_voice *voice);
 
 /* One context. The shared buses and the twelve voices live here; later phases
  * add the mixer and sequencer state. */

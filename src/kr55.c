@@ -5,10 +5,10 @@
  * bounded buffer clear. The internal symbols use the kr55_ prefix; the
  * host-visible entry points use krypton_.
  *
- * The shared Ring1/Ring2/noise buses and the bass-drum, snare and conga voices
- * are part of the context now; the remaining voices and the sequencer arrive
- * in later phases. krypton_process() already has its final signature and sums
- * the active voices into both output channels.
+ * The shared Ring1/Ring2/noise buses and all voices except the two toms are
+ * part of the context now; the toms and the sequencer arrive in later phases.
+ * krypton_process() already has its final signature and sums the active voices
+ * into both output channels.
  */
 
 #include <stdlib.h>
@@ -161,4 +161,10 @@ void krypton_trigger(krypton_context handle, krypton_instr instr,
     }
 
     kr55_voice_trigger(&ctx->voices[instr]);
+
+    /* The hats' flip-flop is a cross-voice interaction: a closed hit releases
+     * a still-ringing open hat. */
+    if (instr == KRYPTON_INSTR_CLOSED_HAT) {
+        kr55_voice_cut_open_hat(&ctx->voices[KRYPTON_INSTR_OPEN_HAT]);
+    }
 }

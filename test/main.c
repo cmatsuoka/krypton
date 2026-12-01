@@ -1318,6 +1318,9 @@ static int command_instruments(const char *dir)
     const size_t cowbell_frames = (size_t)fs * 4u / 10u;
     const size_t rimshot_frames = (size_t)fs / 10u;
     const size_t claves_frames = (size_t)fs / 20u;
+    const size_t cymbal_frames = (size_t)fs * 5u / 4u;
+    const size_t closed_hat_frames = (size_t)fs / 5u;
+    const size_t open_hat_frames = (size_t)fs / 2u;
     int16_t *kick = render_voice(KRYPTON_INSTR_BASS_DRUM, kick_frames, fs);
     int16_t *snare = render_voice(KRYPTON_INSTR_SNARE, snare_frames, fs);
     int16_t *low_conga = render_voice(KRYPTON_INSTR_LOW_CONGA, conga_frames, fs);
@@ -1326,6 +1329,10 @@ static int command_instruments(const char *dir)
     int16_t *cowbell = render_voice(KRYPTON_INSTR_COWBELL, cowbell_frames, fs);
     int16_t *rimshot = render_voice(KRYPTON_INSTR_RIMSHOT, rimshot_frames, fs);
     int16_t *claves = render_voice(KRYPTON_INSTR_CLAVES, claves_frames, fs);
+    int16_t *cymbal = render_voice(KRYPTON_INSTR_CYMBAL, cymbal_frames, fs);
+    int16_t *closed_hat = render_voice(KRYPTON_INSTR_CLOSED_HAT,
+                                       closed_hat_frames, fs);
+    int16_t *open_hat = render_voice(KRYPTON_INSTR_OPEN_HAT, open_hat_frames, fs);
     double peak;
     long t20;
     long t40;
@@ -1334,7 +1341,8 @@ static int command_instruments(const char *dir)
     double f_end;
 
     if ((kick == 0) || (snare == 0) || (low_conga == 0) || (high_conga == 0) ||
-        (cowbell == 0) || (rimshot == 0) || (claves == 0)) {
+        (cowbell == 0) || (rimshot == 0) || (claves == 0) ||
+        (cymbal == 0) || (closed_hat == 0) || (open_hat == 0)) {
         printf("FAIL: could not render the implemented voices\n");
         free(kick);
         free(snare);
@@ -1343,6 +1351,9 @@ static int command_instruments(const char *dir)
         free(cowbell);
         free(rimshot);
         free(claves);
+        free(cymbal);
+        free(closed_hat);
+        free(open_hat);
         failures++;
         return 1;
     }
@@ -1621,6 +1632,167 @@ static int command_instruments(const char *dir)
         }
     }
 
+    /* Cymbal: two Ring1 VCAs (fast ting + slow filtered body) and a final
+     * high-pass, with no end gate. Measured one-shot: T20 150 ms, T40 451 ms,
+     * duration 1057 ms. */
+    voice_envelope_marks(cymbal, cymbal_frames, fs, 2u, &peak, &t20, &t40,
+                         &duration);
+    printf("cymbal   : T20 %ld ms, T40 %ld ms, duration %ld ms\n",
+           t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the cymbal rendered silence");
+    } else {
+        ok("the cymbal produces a signal");
+    }
+    if ((t20 < 127) || (t20 > 172) || (t40 < 383) || (t40 > 519)) {
+        fail("the cymbal envelope times are out of range");
+    } else {
+        ok("the cymbal T20/T40 match the measured one-shot");
+    }
+    if ((duration < 898) || (duration > 1216)) {
+        fail("the cymbal duration is out of range");
+    } else {
+        ok("the cymbal lasts about as long as the measured one-shot");
+    }
+    {
+        static const double grid[6] = {
+            8164.0, 8320.0, 8685.0, 9576.0, 11834.0, 14659.0
+        };
+        size_t window = (size_t)fs / 20u;
+        double mag_min = 1.0e30;
+        double mag_max = 0.0;
+        unsigned int i;
+        int missing = 0;
+
+        for (i = 0u; i < 6u; i++) {
+            double m = voice_bin(cymbal, cymbal_frames, fs, window, grid[i]);
+
+            if (m < mag_min) {
+                mag_min = m;
+            }
+            if (m > mag_max) {
+                mag_max = m;
+            }
+        }
+        if ((mag_max <= 0.0) || (mag_min < 0.1 * mag_max)) {
+            missing = 1;
+        }
+        if (missing) {
+            fail("the cymbal does not carry the Ring1 metallic grid");
+        } else {
+            ok("the cymbal carries the shared Ring1 metallic grid");
+        }
+    }
+
+    /* Closed hat: a two-speed envelope on the band-passed Ring1 bus, bounded by
+     * the end gate. Measured one-shot: T20 60 ms, T40 92 ms, duration 107 ms. */
+    voice_envelope_marks(closed_hat, closed_hat_frames, fs, 2u, &peak, &t20,
+                         &t40, &duration);
+    printf("closed hat: T20 %ld ms, T40 %ld ms, duration %ld ms\n",
+           t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the closed hat rendered silence");
+    } else {
+        ok("the closed hat produces a signal");
+    }
+    if ((t20 < 51) || (t20 > 69) || (t40 < 78) || (t40 > 106)) {
+        fail("the closed hat envelope times are out of range");
+    } else {
+        ok("the closed hat T20/T40 match the gated one-shot");
+    }
+    if ((duration < 91) || (duration > 123)) {
+        fail("the closed hat duration is out of range");
+    } else {
+        ok("the closed hat end gate bounds the tail");
+    }
+    {
+        static const double grid[6] = {
+            8164.0, 8320.0, 8685.0, 9576.0, 11834.0, 14659.0
+        };
+        size_t window = (size_t)fs / 50u;
+        double mag_min = 1.0e30;
+        double mag_max = 0.0;
+        unsigned int i;
+        int missing = 0;
+
+        for (i = 0u; i < 6u; i++) {
+            double m = voice_bin(closed_hat, closed_hat_frames, fs, window,
+                                 grid[i]);
+
+            if (m < mag_min) {
+                mag_min = m;
+            }
+            if (m > mag_max) {
+                mag_max = m;
+            }
+        }
+        if ((mag_max <= 0.0) || (mag_min < 0.1 * mag_max)) {
+            missing = 1;
+        }
+        if (missing) {
+            fail("the closed hat does not carry the Ring1 metallic grid");
+        } else {
+            ok("the closed hat carries the shared Ring1 metallic grid");
+        }
+    }
+
+    /* Open hat: the flip-flop holds the VCA at full gain for a ~120 ms plateau
+     * (the reference's amplitude-modulated sustain), then a ~60 ms post-hold
+     * decay and the end fade near 300 ms. The same-method 2 ms RMS envelope of
+     * the reference gives T20 225 ms (its AM lobe peaks near 42 ms), T40 275 ms
+     * and a 303 ms duration; the summary's 184 ms T20 uses a different
+     * waveform-peak reference. Only T20 and duration are gated here; T40 is
+     * reported for the record. */
+    voice_envelope_marks(open_hat, open_hat_frames, fs, 2u, &peak, &t20, &t40,
+                         &duration);
+    printf("open hat : T20 %ld ms, T40 %ld ms, duration %ld ms\n",
+           t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the open hat rendered silence");
+    } else {
+        ok("the open hat produces a signal");
+    }
+    if ((t20 < 191) || (t20 > 260)) {
+        fail("the open hat T20 is out of range");
+    } else {
+        ok("the open hat T20 matches the measured one-shot");
+    }
+    if ((duration < 258) || (duration > 349)) {
+        fail("the open hat duration is out of range");
+    } else {
+        ok("the open hat end fade bounds the tail");
+    }
+    {
+        static const double grid[6] = {
+            8164.0, 8320.0, 8685.0, 9576.0, 11834.0, 14659.0
+        };
+        size_t window = (size_t)fs / 50u;
+        double mag_min = 1.0e30;
+        double mag_max = 0.0;
+        unsigned int i;
+        int missing = 0;
+
+        for (i = 0u; i < 6u; i++) {
+            double m = voice_bin(open_hat, open_hat_frames, fs, window,
+                                 grid[i]);
+
+            if (m < mag_min) {
+                mag_min = m;
+            }
+            if (m > mag_max) {
+                mag_max = m;
+            }
+        }
+        if ((mag_max <= 0.0) || (mag_min < 0.1 * mag_max)) {
+            missing = 1;
+        }
+        if (missing) {
+            fail("the open hat does not carry the Ring1 metallic grid");
+        } else {
+            ok("the open hat carries the shared Ring1 metallic grid");
+        }
+    }
+
     if ((write_voice_wav(dir, "kick", kick, kick_frames, fs) != 0) ||
         (write_voice_wav(dir, "snare", snare, snare_frames, fs) != 0) ||
         (write_voice_wav(dir, "low_conga", low_conga, conga_frames, fs) != 0) ||
@@ -1628,12 +1800,18 @@ static int command_instruments(const char *dir)
          != 0) ||
         (write_voice_wav(dir, "cowbell", cowbell, cowbell_frames, fs) != 0) ||
         (write_voice_wav(dir, "rimshot", rimshot, rimshot_frames, fs) != 0) ||
-        (write_voice_wav(dir, "claves", claves, claves_frames, fs) != 0)) {
+        (write_voice_wav(dir, "claves", claves, claves_frames, fs) != 0) ||
+        (write_voice_wav(dir, "cymbal", cymbal, cymbal_frames, fs) != 0) ||
+        (write_voice_wav(dir, "closed_hat", closed_hat, closed_hat_frames,
+                         fs) != 0) ||
+        (write_voice_wav(dir, "open_hat", open_hat, open_hat_frames, fs)
+         != 0)) {
         printf("FAIL: could not write the voice WAV files to %s\n", dir);
         failures++;
     } else {
         printf("ok  : wrote kick, snare, low_conga, high_conga, cowbell, "
-               "rimshot and claves WAVs to %s\n", dir);
+               "rimshot, claves, cymbal, closed_hat and open_hat WAVs to %s\n",
+               dir);
     }
 
     free(kick);
@@ -1643,6 +1821,72 @@ static int command_instruments(const char *dir)
     free(cowbell);
     free(rimshot);
     free(claves);
+    free(cymbal);
+    free(closed_hat);
+    free(open_hat);
+    return failures == 0 ? 0 : 1;
+}
+
+/* Render an open hat alone and an open hat cut by a later closed trigger, and
+ * confirm the closed hit releases the open tail, as the hardware flip-flop
+ * does. */
+static int command_hats(void)
+{
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const size_t total = (size_t)fs * 3u / 10u;
+    const size_t cut_at = (size_t)fs / 20u;
+    const size_t win_start = (size_t)fs * 2u / 10u;
+    const size_t win_len = (size_t)fs / 20u;
+    krypton_context ctx_open = krypton_create_context(fs);
+    krypton_context ctx_cut = krypton_create_context(fs);
+    int16_t *buf_open;
+    int16_t *buf_cut;
+    double tail_open;
+    double tail_cut;
+
+    if ((ctx_open == 0) || (ctx_cut == 0)) {
+        fail("could not create the hat test contexts");
+        krypton_destroy_context(ctx_open);
+        krypton_destroy_context(ctx_cut);
+        return 1;
+    }
+    buf_open = (int16_t *)malloc(total * 2u * sizeof(int16_t));
+    buf_cut = (int16_t *)malloc(total * 2u * sizeof(int16_t));
+    if ((buf_open == 0) || (buf_cut == 0)) {
+        fail("out of memory");
+        free(buf_open);
+        free(buf_cut);
+        krypton_destroy_context(ctx_open);
+        krypton_destroy_context(ctx_cut);
+        return 1;
+    }
+
+    krypton_trigger(ctx_open, KRYPTON_INSTR_OPEN_HAT, 127u);
+    krypton_process(ctx_open, buf_open, total);
+
+    krypton_trigger(ctx_cut, KRYPTON_INSTR_OPEN_HAT, 127u);
+    krypton_process(ctx_cut, buf_cut, cut_at);
+    krypton_trigger(ctx_cut, KRYPTON_INSTR_CLOSED_HAT, 127u);
+    krypton_process(ctx_cut, buf_cut + cut_at * 2u, total - cut_at);
+
+    tail_open = voice_window_rms(buf_open, win_start, win_len);
+    tail_cut = voice_window_rms(buf_cut, win_start, win_len);
+
+    printf("open hat tail (200-250 ms): alone %.5f, after closed hit %.5f\n",
+           tail_open, tail_cut);
+
+    if (tail_open <= 0.001) {
+        fail("the open hat is not still ringing when it should be cut");
+    } else if (tail_cut > 0.05 * tail_open) {
+        fail("a closed-hat trigger does not cut the open-hat tail");
+    } else {
+        ok("a closed-hat trigger cuts the open-hat tail");
+    }
+
+    free(buf_open);
+    free(buf_cut);
+    krypton_destroy_context(ctx_open);
+    krypton_destroy_context(ctx_cut);
     return failures == 0 ? 0 : 1;
 }
 
@@ -1707,8 +1951,9 @@ static void usage(const char *program)
            "  --env              verify the two-stage envelope against its model\n"
            "  --gate             verify the end gate opens, closes and idles\n"
            "  --body             verify the swept body model and the resonator\n"
-           "  --instruments [dir] render and check the bass drum, snare, congas\n"
-           "                     and cowbell (default dir: build)\n"
+           "  --instruments [dir] render and check the implemented voices\n"
+           "                     (default dir: build)\n"
+           "  --hats             confirm a closed-hat trigger cuts an open tail\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
            "  --help             this text\n");
@@ -1760,6 +2005,9 @@ int main(int argc, char **argv)
         const char *dir = (argc > 2) ? argv[2] : "build";
 
         return command_instruments(dir);
+    }
+    if (strcmp(command, "--hats") == 0) {
+        return command_hats();
     }
     if (strcmp(command, "--silence") == 0) {
         if (argc > 2) {

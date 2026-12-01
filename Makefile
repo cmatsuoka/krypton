@@ -88,6 +88,7 @@ check: $(TEST)
 	./$(TEST) --gate
 	./$(TEST) --body
 	./$(TEST) --instruments $(BUILD)
+	./$(TEST) --hats
 	./$(TEST) --silence $(BUILD)/silence.wav
 
 clean:

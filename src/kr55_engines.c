@@ -2,9 +2,7 @@
  * kr55_engines.c - per-voice trigger/process engines for the Krypton library.
  *
  * Each engine is a small state machine that consumes its fixed constants from
- * the table in kr55_voice.c, so nothing here is configurable at run time. This
- * phase implements the bass drum, the snare drum and the two congas: the body
- * voices that carry a pitched resonator, plus the snare's noise path:
+ * the table in kr55_voice.c, so nothing here is configurable at run time:
  *
  *   Bass drum:  sin(59 -> 54 Hz) * env(48 ms), asymmetric saturator, then a
  *               ~20 Hz DC blocker that removes the saturator's offset.
@@ -22,6 +20,12 @@
  *               dry feed and a low-level Ring1 bleed, with a separate attack
  *               ramp after the clip.
  *   Claves:     a fixed 2450 Hz sine, mildly clipped, with a fast end gate.
+ *   Cymbal:     the shared Ring1 bus through a fast ting VCA and a slow,
+ *               low-passed body VCA, summed and high-passed.
+ *   Closed hat: the band-passed Ring1 bus through a two-speed envelope, then
+ *               an end gate that bounds the tail.
+ *   Open hat:   the band-passed Ring1 bus through a single long envelope, held
+ *               by the flip-flop and released by a later closed-hat hit.
  *
  * All samples are Q31; envelope values and filter coefficients are Q30. All
  * products that cross formats go through 64-bit intermediates.
@@ -291,6 +295,175 @@ int32_t kr55_engine_claves_process(struct kr55_voice *voice)
     out = kr55_mul_q30_q31(gate, out);
 
     if (kr55_body_idle(&voice->body) && (voice->gate.idle != 0)) {
+        voice->active = 0;
+    }
+
+    return out;
+}
+
+/* Metallic voices. Cymbal and both hats all read the shared Ring1 bus; only
+ * their per-voice filters and VCAs differ, which is the circuit's structure.
+ *
+ * The cymbal is the KLM-198 sheet's single VCA chain: RING1 through the
+ * ~4.8 kHz coupling (C26/R44) into the dual-PNP VCA with its two-speed
+ * trigger envelope, mixed with the low-passed copy that carries the cross
+ * intermodulation's difference tones. The rectifier path (|RING1| low
+ * passed, DC blocked) is the VCA control feedthrough that amplitude
+ * modulates the metallic grid by the beat content of the ring signal
+ * itself; its depth is the difference between the tiny intermodulation
+ * beat lines and the much stronger +/-beat sidebands in the reference
+ * one-shots. The end gate bounds the tail the way the recorded sample's
+ * fade does. */
+
+void kr55_engine_cymbal_trigger(struct kr55_voice *voice)
+{
+    kr55_env2_trigger(&voice->metal_fast);
+    kr55_env2_trigger(&voice->metal_slow);
+    kr55_biquad_clear(&voice->metal_hp);
+    kr55_biquad_clear(&voice->metal_tone);
+    kr55_biquad_clear(&voice->out_lp);
+    kr55_dc_block_reset(&voice->snare_dc);
+    kr55_end_gate_reset(&voice->gate);
+}
+
+int32_t kr55_engine_cymbal_process(struct kr55_voice *voice,
+                                   const struct kr55_bus_frame *bus)
+{
+    int32_t src = (bus != 0) ? bus->ring1 : 0;
+    int32_t ting_src;
+    int32_t ting;
+    int32_t body;
+    int32_t body_env;
+    int32_t am;
+    int32_t ting_out;
+    int32_t body_out;
+    int32_t gate_value;
+    int32_t rect;
+    int32_t rect_dc;
+
+    ting_src = (bus != 0) ? kr55_biquad_process(&voice->metal_hp, src) : 0;
+    body = (bus != 0) ? kr55_biquad_process(&voice->metal_tone, src) : 0;
+    ting = kr55_env2_process(&voice->metal_fast);
+    body_env = kr55_env2_process(&voice->metal_slow);
+
+    /* The VCA control bleed: |Ring1| low passed at ~3 kHz, DC blocked, and
+     * applied as an AM depth on the metallic path. */
+    rect = kr55_abs_i32(src);
+    rect_dc = (bus != 0) ? kr55_biquad_process(&voice->out_lp, rect) : 0;
+    rect_dc = kr55_dc_block_process(&voice->snare_dc, rect_dc);
+    am = kr55_sat_add_q30(KR55_Q30_ONE,
+                          (int32_t)(((int64_t)voice->rattle_gain_q16
+                                     * (int64_t)rect_dc) >> 17));
+
+    ting_out = kr55_mul_q30_q31(am, ting_src);
+    ting_out = kr55_mul_q30_q31(ting, ting_out);
+    body_out = kr55_mul_q30_q31(body_env, body);
+    body_out = kr55_sat_i64_to_i32(kr55_mul_q31_gain(body_out,
+                voice->metal_slow_gain_q16));
+
+    gate_value = kr55_end_gate_process(&voice->gate,
+                                       kr55_env2_level(&voice->metal_slow));
+
+    if (kr55_env2_idle(&voice->metal_fast)
+        && kr55_env2_idle(&voice->metal_slow)
+        && (voice->gate.idle != 0)) {
+        voice->active = 0;
+    }
+
+    return kr55_mul_q30_q31(gate_value,
+                            kr55_sat_add_q31(ting_out, body_out));
+}
+
+void kr55_engine_closed_hat_trigger(struct kr55_voice *voice)
+{
+    kr55_env2_trigger(&voice->metal_fast);
+    kr55_biquad_clear(&voice->metal_tone);
+    kr55_end_gate_reset(&voice->gate);
+}
+
+int32_t kr55_engine_closed_hat_process(struct kr55_voice *voice,
+                                       const struct kr55_bus_frame *bus)
+{
+    int32_t src = (bus != 0) ? bus->ring1 : 0;
+    int32_t tone = kr55_biquad_process(&voice->metal_tone, src);
+    int32_t env = kr55_env2_process(&voice->metal_fast);
+    int32_t out = kr55_mul_q30_q31(env, tone);
+    int32_t gate = kr55_end_gate_process(&voice->gate,
+                                         kr55_env2_level(&voice->metal_fast));
+
+    out = kr55_mul_q30_q31(gate, out);
+
+    if (kr55_env2_idle(&voice->metal_fast) && (voice->gate.idle != 0)) {
+        voice->active = 0;
+    }
+
+    return out;
+}
+
+void kr55_engine_open_hat_trigger(struct kr55_voice *voice)
+{
+    kr55_biquad_clear(&voice->metal_tone);
+    kr55_end_gate_reset(&voice->gate);
+    voice->metal_hold_remaining = voice->metal_hold_samples;
+    voice->metal_decay_started = 0;
+    voice->metal_attack_q30 = 0;
+    voice->cutting = 0;
+    voice->cut_gain_q30 = KR55_Q30_ONE;
+}
+
+int32_t kr55_engine_open_hat_process(struct kr55_voice *voice,
+                                     const struct kr55_bus_frame *bus)
+{
+    int32_t src = (bus != 0) ? bus->ring1 : 0;
+    int32_t tone = kr55_biquad_process(&voice->metal_tone, src);
+    int32_t level;
+    int32_t gain;
+    int32_t step;
+    int32_t out;
+    int32_t gate;
+
+    /* The flip-flop holds the VCA at unity, so the source's own beating is the
+     * envelope, until the plateau ends. Then the post-hold one-pole decays the
+     * tail. */
+    if (voice->metal_hold_remaining > 0u) {
+        voice->metal_hold_remaining--;
+        level = KR55_Q30_ONE;
+    } else {
+        if (voice->metal_decay_started == 0u) {
+            kr55_env2_trigger(&voice->metal_slow);
+            voice->metal_decay_started = 1u;
+        }
+        level = kr55_env2_process(&voice->metal_slow);
+    }
+
+    /* The attack ramp rises the plateau from silence; it does not feed the end
+     * gate, which must see the full plateau level. */
+    step = kr55_mul_q30(KR55_Q30_ONE - voice->metal_attack_q30,
+                        voice->metal_attack_coef_q30);
+    voice->metal_attack_q30 = (step == 0) ? KR55_Q30_ONE
+        : kr55_sat_add_q30(voice->metal_attack_q30, step);
+    gain = kr55_mul_q30(level, voice->metal_attack_q30);
+
+    out = kr55_mul_q30_q31(gain, tone);
+    gate = kr55_end_gate_process(&voice->gate, level);
+    out = kr55_mul_q30_q31(gate, out);
+
+    /* A closed-hat trigger closes the hardware's flip-flop and releases the
+     * open VCA. The short cut ramp avoids a click; the plateau and decay keep
+     * running so the two paths agree when the release finishes. */
+    if (voice->cutting) {
+        int32_t dec = kr55_mul_q30(voice->cut_gain_q30, voice->cut_coef_q30);
+
+        voice->cut_gain_q30 = (dec == 0) ? 0 : voice->cut_gain_q30 - dec;
+    }
+    out = kr55_mul_q30_q31(voice->cut_gain_q30, out);
+
+    if ((voice->cutting != 0) && (voice->cut_gain_q30 == 0)) {
+        voice->active = 0;
+    } else if ((voice->metal_hold_remaining == 0u) &&
+               (voice->metal_decay_started != 0u) &&
+               kr55_env2_idle(&voice->metal_slow) &&
+               (voice->gate.idle != 0)) {
         voice->active = 0;
     }
 

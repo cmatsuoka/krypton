@@ -3,9 +3,9 @@
  *
  * The parameter table holds the KR-55's fixed synthesis constants: nothing in
  * the audio path is configurable at run time. The implemented voices are the
- * bass drum, the snare, the two congas, the cowbell, the rimshot and the
- * claves; the remaining entries stay at KR55_ENGINE_NONE until later phases,
- * so a trigger for them is a no-op.
+ * bass drum, the snare, the cymbal, the two hats, the two congas, the cowbell,
+ * the rimshot and the claves; the two toms keep KR55_ENGINE_NONE until their
+ * phase, so a trigger for them is a no-op.
  *
  * Envelope times reach kr55_env2_set_times() in the microseconds the shared
  * layer's coefficient helper expects. That helper maps a segment time t to
@@ -63,6 +63,13 @@ struct kr55_voice_config {
 
     int32_t shaper_drive_q16;
     int32_t shaper_scale_q16;
+
+    uint32_t metal_tone_hz;     /* cymbal slow low-pass / hat band-pass centre */
+    uint32_t metal_tone_q88;    /* 0 selects the cymbal low-pass, else the
+                                 * hat band-pass resonance */
+    uint32_t metal_hp_hz;       /* cymbal final high-pass, 0 for the hats */
+    int32_t metal_slow_gain_q16;/* cymbal slow-path weight */
+    uint32_t metal_hold_us;     /* open-hat full-gain plateau */
 };
 
 /* The bass drum: a 59 -> 54 Hz body over ~25 ms with one ~48 ms decay stage
@@ -99,6 +106,64 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         600u, 11000u,
         (int32_t)(((int64_t)380000 * KR55_Q30_ONE) / 1000000), 76000u,
         Q16_PERCENT(45), KR55_Q16_ONE
+    },
+    /* The cymbal is the shared Ring1 bus through the sheet's single VCA
+     * chain: a ~4.8 kHz coupling (C26/R44) into the ting VCA over a ~56 ms
+     * decay, mixed with a wide-open copy that carries the cross
+     * intermodulation tones and the high metallic wash over a ~160 ms decay.
+     * The ~3 kHz low-passed
+     * rectifier of Ring1 is the VCA control feedthrough: it amplitude
+     * modulates the metallic path with the ring's own beat content, which is
+     * what produces the strong +/-beat sidebands of the recorded sample. The
+     * end gate closes the tail as the recorded fade does. */
+    [KRYPTON_INSTR_CYMBAL] = {
+        KR55_ENGINE_CYMBAL,
+        0u, 0u, 0u,
+        120000u, 400000u, Q30_PERCENT(60), 0, 2000u,
+        0,
+        0u, 0u, 0, 0,
+        0u, 3000u,
+        (int32_t)(((int64_t)45000 * KR55_Q30_ONE) / 1000000), 1500000u,
+        Q16_PERCENT(28), KR55_Q16_ONE,
+        0, 0,
+        16000u, 0u, 4800u, Q16_PERCENT(15), 0u
+    },
+    /* The closed hat is the shared Ring1 bus through a ~10 kHz band-pass and a
+     * two-speed envelope (15 ms and 45 ms with the slow stage at 50 %), the
+     * circuit's initial "ting" over a softer body. The exponential's own tail
+     * rings far past the sample, so the end gate closes near 73 ms and
+     * releases over ~4.5 ms, giving a T20/T40 near 66/86 ms and a ~100 ms end
+     * against the measured 62/94/106 ms. The gate time is a fit through the
+     * same 0.4x helper. */
+    [KRYPTON_INSTR_CLOSED_HAT] = {
+        KR55_ENGINE_CLOSED_HAT,
+        0u, 0u, 0u,
+        37500u, 112500u, Q30_PERCENT(100), Q30_PERCENT(50), 500u,
+        0,
+        0u, 0u, 0, 0,
+        0u, 0u,
+        (int32_t)(((int64_t)95000 * KR55_Q30_ONE) / 1000000), 11000u,
+        0, KR55_Q16_ONE,
+        0, 0,
+        10000u, 181u, 0u, 0, 0u
+    },
+    /* The open hat is one Ring1 element held open by the circuit's flip-flop.
+     * The VCA stays at full gain for a ~120 ms plateau (the reference's
+     * amplitude-modulated sustain), then `metal_slow` decays the tail with a
+     * ~60 ms time constant; the end gate starts its release near 250 ms,
+     * reproducing the measured accelerating fade. A later closed-hat trigger
+     * cuts the tail through `cut_gain_q30`. */
+    [KRYPTON_INSTR_OPEN_HAT] = {
+        KR55_ENGINE_OPEN_HAT,
+        0u, 0u, 0u,
+        150000u, 150000u, Q30_PERCENT(100), 0, 2000u,
+        0,
+        0u, 0u, 0, 0,
+        0u, 0u,
+        (int32_t)(((int64_t)114500 * KR55_Q30_ONE) / 1000000), 37500u,
+        0, KR55_Q16_ONE,
+        0, 0,
+        10000u, 181u, 0u, 0, 120000u
     },
     /* The low conga: a 194 -> 183 Hz body over a 60 ms pitch sweep with one
      * ~45 ms decay stage (the two stages share a rate and carry 90 % / 10 %
@@ -222,6 +287,66 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                    config->env_attack_us, sample_rate);
 
     switch (engine) {
+    case KR55_ENGINE_CYMBAL:
+        /* Two single-stage VCAs: the ting and the body decay multiply
+         * different signal paths, so they cannot share one summed
+         * envelope. The low-passed rectifier (VCA control feedthrough), its
+         * DC tracker and the end gate complete the sheet's voice. */
+        kr55_env2_set_times(&voice->metal_fast,
+                            config->env_fast_us, config->env_fast_us,
+                            config->env_fast_amp_q30, 0, sample_rate);
+        kr55_env2_set_attack(&voice->metal_fast, config->env_attack_us,
+                             sample_rate);
+        kr55_env2_set_times(&voice->metal_slow,
+                            config->env_slow_us, config->env_slow_us,
+                            KR55_Q30_ONE, 0, sample_rate);
+        kr55_env2_set_attack(&voice->metal_slow, config->env_attack_us,
+                             sample_rate);
+        kr55_biquad_set_lowpass(&voice->metal_tone, config->metal_tone_hz,
+                                sample_rate);
+        kr55_biquad_set_highpass(&voice->metal_hp, config->metal_hp_hz,
+                                 sample_rate);
+        kr55_biquad_set_lowpass(&voice->out_lp, config->out_lp_hz,
+                                sample_rate);
+        kr55_dc_block_init(&voice->snare_dc, 20u, sample_rate);
+        kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
+                           config->gate_release_us, sample_rate);
+        voice->metal_slow_gain_q16 = config->metal_slow_gain_q16;
+        break;
+
+    case KR55_ENGINE_CLOSED_HAT:
+        kr55_env2_set_times(&voice->metal_fast,
+                            config->env_fast_us, config->env_slow_us,
+                            config->env_fast_amp_q30,
+                            config->env_slow_amp_q30, sample_rate);
+        kr55_env2_set_attack(&voice->metal_fast, config->env_attack_us,
+                             sample_rate);
+        kr55_biquad_set_bandpass(&voice->metal_tone, config->metal_tone_hz,
+                                 config->metal_tone_q88, sample_rate);
+        kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
+                           config->gate_release_us, sample_rate);
+        break;
+
+    case KR55_ENGINE_OPEN_HAT:
+        /* The decay envelope starts only after the hold plateau; the VCA gain
+         * itself is a separate ramp. */
+        kr55_env2_set_times(&voice->metal_slow,
+                            config->env_slow_us, config->env_slow_us,
+                            Q30_PERCENT(100), 0, sample_rate);
+        kr55_env2_set_attack(&voice->metal_slow, 0u, sample_rate);
+        kr55_biquad_set_bandpass(&voice->metal_tone, config->metal_tone_hz,
+                                 config->metal_tone_q88, sample_rate);
+        kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
+                           config->gate_release_us, sample_rate);
+        voice->metal_hold_samples =
+            (uint32_t)(((uint64_t)config->metal_hold_us * sample_rate) /
+                       1000000u);
+        voice->metal_attack_coef_q30 =
+            kr55_one_pole_coef_us(config->env_attack_us, sample_rate);
+        voice->cut_gain_q30 = KR55_Q30_ONE;
+        voice->cut_coef_q30 = kr55_one_pole_coef_us(2000u, sample_rate);
+        break;
+
     case KR55_ENGINE_KICK:
         kr55_dc_block_init(&voice->dc, 20u, sample_rate);
         break;
@@ -322,6 +447,21 @@ void kr55_voice_trigger(struct kr55_voice *voice)
         kr55_engine_snare_trigger(voice);
         break;
 
+    case KR55_ENGINE_CYMBAL:
+        voice->active = 1;
+        kr55_engine_cymbal_trigger(voice);
+        break;
+
+    case KR55_ENGINE_CLOSED_HAT:
+        voice->active = 1;
+        kr55_engine_closed_hat_trigger(voice);
+        break;
+
+    case KR55_ENGINE_OPEN_HAT:
+        voice->active = 1;
+        kr55_engine_open_hat_trigger(voice);
+        break;
+
     case KR55_ENGINE_CONGA:
         voice->active = 1;
         kr55_engine_conga_trigger(voice);
@@ -347,6 +487,19 @@ void kr55_voice_trigger(struct kr55_voice *voice)
     }
 }
 
+void kr55_voice_cut_open_hat(struct kr55_voice *voice)
+{
+    if ((voice == 0) || (voice->engine != KR55_ENGINE_OPEN_HAT) ||
+        (voice->active == 0)) {
+        return;
+    }
+
+    /* Start the short release without touching the envelope states, so the
+     * open hat fades out over ~2 ms instead of clicking off. */
+    voice->cutting = 1;
+    voice->cut_gain_q30 = KR55_Q30_ONE;
+}
+
 int32_t kr55_voice_process(struct kr55_voice *voice,
                            const struct kr55_bus_frame *bus)
 {
@@ -363,6 +516,18 @@ int32_t kr55_voice_process(struct kr55_voice *voice,
 
     case KR55_ENGINE_SNARE:
         out = kr55_engine_snare_process(voice, bus);
+        break;
+
+    case KR55_ENGINE_CYMBAL:
+        out = kr55_engine_cymbal_process(voice, bus);
+        break;
+
+    case KR55_ENGINE_CLOSED_HAT:
+        out = kr55_engine_closed_hat_process(voice, bus);
+        break;
+
+    case KR55_ENGINE_OPEN_HAT:
+        out = kr55_engine_open_hat_process(voice, bus);
         break;
 
     case KR55_ENGINE_CONGA:

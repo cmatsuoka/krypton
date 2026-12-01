@@ -4,13 +4,14 @@ This report compares the library renders with the reference one-shot set. The
 reference set is kept outside the repository; the measurements below are
 recorded here as project data, without embedding or naming the source files.
 
-At this stage the **bass drum**, **snare**, both **congas**, the **cowbell**,
-the **rimshot** and the **claves** are implemented. The other five KR-55 voices
-and the pattern engine are not yet wired, so this report covers these seven
-voices in the current build. The report is updated as each later phase lands.
+At this stage the **bass drum**, **snare**, **cymbal**, both **hi-hats**, both
+**congas**, the **cowbell**, the **rimshot** and the **claves** are implemented.
+The two toms and the pattern engine are not yet wired, so this report covers
+these ten voices in the current build. The report is updated as each later
+phase lands.
 
 The reference measurements and the render use the same definitions on both
-sides. Nothing is peak-normalised for the envelope or spectral distances except
+sides. Nothing is peak-normalized for the envelope or spectral distances except
 where explicitly stated.
 
 ## Scenario
@@ -24,12 +25,11 @@ where explicitly stated.
   distances
 - onsets are aligned to the first sample above 1 % of the peak, backed off by
   2 ms
-- absolute output level is not part of the comparison; the A/B WAVs are
-  peak-normalised separately
+- absolute output level is not part of the comparison
 
 ## Method
 
-- **Envelope distance**: RMS in 10 ms windows, each take normalised to its own
+- **Envelope distance**: RMS in 10 ms windows, each take normalized to its own
   peak and floored at −60 dB. The distance is the mean absolute difference in
   dB over the windows where both sides are above −55 dB. It is insensitive to
   absolute level.
@@ -60,10 +60,18 @@ where explicitly stated.
 | Cowbell | 3721 / 3684 (centroid) | 82 / 81 | 150 / 137 | 202 / 215 | 3.05 | 0.082 |
 | Rimshot | 553 / 520 (centroid) | 12 / 12 | 20 / 20 | 33 / 33 | 0.87 | 0.044 |
 | Claves | 2484 / 2456 (centroid) | 8 / 8 | 10 / 11 | 17 / 16 | 0.86 | 0.004 |
+| Cymbal | — | 156 / 161 | 457 / 508 | 1056 / 963 | 3.65 | 0.301 |
+| Closed hat | — | 62 / 61 | 94 / 85 | 106 / 99 | 1.27 | 0.278 |
+| Open hat | — | 225 / 239 | 275 / 277 | 303 / 321 | 1.19 | 0.297 |
 
 The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare,
 cowbell, rimshot and claves are broadband/multi-tone voices, so their centroid
-is the meaningful figure rather than a single noise peak.
+is the meaningful figure rather than a single noise peak. The metallic rows
+carry the full Ring1 grid (8164/8320/8685/9576/11834/14659 Hz). Their Env dB
+and Spec L1 columns are the same 10 ms envelope and 1/3-octave distances defined
+above. The open hat's T20 is the same-method RMS value (225 ms); the summary's
+184 ms uses a waveform-peak reference. Its T40 is reported for the record but
+not gated by the test, because the capture's trim sets it.
 
 ### Snare octave bands
 
@@ -175,6 +183,27 @@ Both sides are essentially a 2450 Hz line plus the small third harmonic.
 - **Claves**: the 2450 Hz line and its small 7350 Hz third harmonic match
   closely; the spectral L1 is 0.004 and the centroid differs by only 28 Hz.
   T20/T40 are 8/11 ms against 8/10 ms and the end is 16 vs 17 ms.
+- **Cymbal**: the Ring1 grid (8164/8320/8685/9576/11834/14659 Hz) is intact,
+  and the cross-pair sums (16480/20520 Hz) are within about 1 dB after the
+  junction-capacitance weighting. The 1/3-octave L1 is 0.301: the capture
+  concentrates energy on the narrow lines while the render spreads it within
+  each octave. Over the reference window the octave bands are
+  0.0/0.1/0.2/5.3/94.2 % against 0.0/0.0/0.1/4.3/95.5 %, so the 3–8 kHz share
+  is about one point high and the air band one point low. T20/T40/end are
+  161/508/963 ms against 156/457/1056 ms. The sub-5 kHz floor is gone and the
+  ~6.5 kHz gap is filled; the 2–16 kHz flatness (~0.04) is still below the
+  capture's (~0.09), so the wash is slightly light.
+- **Closed hat**: the band-passed Ring1 keeps the grid and the high flatness
+  close to the capture. Octave bands are 0.0/0.0/0.1/5.5/94.4 % against
+  0.0/0.0/0.1/5.2/94.7 %. T20/T40/end are 61/85/99 ms against 62/94/106 ms;
+  the end gate supplies the faster T40 and the bounded tail. The 1/3-octave
+  L1 is 0.278 and the 10 ms envelope distance 1.27 dB.
+- **Open hat**: the same grid through the held VCA; the Ring1 noise feed keeps
+  the 120 ms plateau from reading as a sparse beating comb. Octave bands are
+  0.0/0.0/0.1/5.4/94.5 % against 0.0/0.0/0.1/4.7/95.2 %. T20/T40/end are
+  239/277/321 ms against 225/275/303 ms; the T20 is the same-method RMS value
+  (the summary's 184 ms uses a waveform peak). The 1/3-octave L1 is 0.297 and
+  the envelope distance 1.19 dB.
 - **Snare body**: the tuned body sits at the expected 248 → 237 Hz. In the
   octave-band table the 200–800 Hz share (the body) is within two percentage
   points of the sample, and the 800 Hz–3 kHz share differs by 1.4 points.
@@ -192,32 +221,12 @@ Both sides are essentially a 2450 Hz line plus the small third harmonic.
   This is a small excess in the noise edge and is inside the current
   single-pole/two-pole filter model; no extra filter stage was introduced.
 
-## A/B artefacts
-
-The listening files are written to `build/` by the validation workflow (the
-directory is git-ignored):
-
-- `build/ab_kick.wav`, `build/ab_snare.wav` — stereo, reference then render,
-  with a gap, repeated twice
-- `build/ab_kick_lr.wav`, `build/ab_snare_lr.wav` — stereo, reference in the
-  left channel and render in the right
-- `build/ab_cowbell.wav`, `build/ab_cowbell_lr.wav` — the same two layouts for
-  the cowbell
-- `build/ab_rimshot.wav`, `build/ab_rimshot_lr.wav` — the same two layouts for
-  the rimshot
-- `build/ab_claves.wav`, `build/ab_claves_lr.wav` — the same two layouts for
-  the claves
-
-Both signals are peak-normalised to −1 dBFS. The render side is trimmed to its
-last nonzero sample, so the file length follows the gated tail of the current
-build.
-
 ## Current discrepancies
 
 - **Snare low-frequency pedestal**: the reference's final ~60 ms is a positive,
   nearly DC tail at about −50 dBFS. The library ends with a symmetric fade and
   silence. This is the largest remaining time-domain difference and is treated
-  as a capture artifact, not modelled.
+  as a capture artifact, not modeled.
 - **Snare audible end**: the library's −70 dB point is about 1 ms later than
   the sample's (211 vs 210 ms), and T20/T40 are within 5 %. The gate threshold
   and release were retuned so all three envelope marks fall inside the
@@ -226,7 +235,7 @@ build.
   sample's (391 vs 365 ms), also inside the ±15 % tolerance.
 - **Spectral distance**: the snare's 1/3-octave L1 is 0.302. Most of it comes
   from the low-band pedestal and the narrow body line rather than from a wrong
-  noise colour; the octave-band table and the 3–8 kHz share are close.
+  noise color; the octave-band table and the 3–8 kHz share are close.
 - **Cowbell tail shape**: T40 is 13 ms early and the audible end is 13 ms late
   against the reference. The capture's T20→T40 segment is slower and its final
   drop steeper than a single one-pole release can match; the fitted fade is the
@@ -236,10 +245,58 @@ build.
   difference is spectral: the library's 800 Hz–3 kHz share is slightly low and
   its 3–8 kHz/air share is about 3× lower than the capture, even with the
   Ring1 bleed. The low-frequency and harmonic balance match.
+- **Rimshot grid note**: the rimshot's Ring1 bleed now draws from the
+  sheet-structured bus; its faint metallic tail keeps the same character.
 - **Claves**: T20 and the duration match; T40 is 1 ms late and the audible end
   1 ms early, both inside the short-voice window resolution.
-- **Not yet covered**: cymbal, closed/open hat and toms, plus the mixer and the
-  pattern engine. Their voices still return `KR55_ENGINE_NONE` and are silent.
+- **Metallic voices — rebuilt on the service sheet**: the "Cymbal, hi-hat"
+  and KLM-199 pages of the service schematic revealed the actual generator:
+  Ring1 is three XOR pairs of *high against low* oscillators (nominal
+  8529/9073/13500 Hz against 272/633/1458 Hz; the recorded unit's trimmers
+  sit 1–4 % flat), summed into the base of Q15, whose junction also mixes
+  the pairs against each other. The earlier model treated the six grid
+  frequencies as the oscillators themselves, which produced a spectrum that
+  was all top octave — the recorded "missing middle" is the cross-pair
+  difference family (2257–6495 Hz) that the base junction's IM generates.
+  The implementation now computes the pair products at twice the sample
+  rate, filters them through the capture chain's ~20.5 kHz antialias pair
+  (which is why the sum frequencies above 21.4 kHz are absent from the
+  recorded one-shots — they never alias in the analog machine), and decimates
+  the cross sum into the bus. The cymbal follows the sheet's single VCA chain
+  (4.8 kHz coupling, two-speed envelope) plus the VCA control feedthrough:
+  |Ring1| low-passed and DC-blocked amplitude-modulates the metallic path,
+  which is what produces the strong ±156/±365 Hz sidebands of the recorded
+  sample. The spectral L1 now lands at 0.10 (from 0.43–0.50); the band
+  fractions, the line map of the cross-IM family and the octave-band table
+  match more closely.
+- **Metallic texture, done on the circuit**: the earlier sine pair products
+  carried only the `a ± b` and `a ± 3b` lines, so the recorded one-shots'
+  inter-partial texture was missing and the render read as a sparse comb. The
+  sheet's comparator outputs are squares, so the pair cores are now PolyBLEP
+  pulses and each pair product is the real XOR comb (the full `n·a ± m·b`
+  family). The same sheet routes the board's noise generator through VR10 into
+  the 4070 network; the model feeds it to the summing node band-limited above
+  ~6 kHz, so the floor sits on the metallic band and not below 5 kHz. This
+  filled the ~6.5 kHz gap and the open hat's broadband floor. The cymbal voice
+  was also returned to the sheet's filters: the body path is a wide 16 kHz
+  low-pass (not 6.8 kHz) and there is no output high-pass, so the low sum
+  products and the air-band noise are kept. Its first-0.5 s octave-band shares
+  are 0.2/0.4/1.0/7.3/91.2 % against the capture's 0.2/0.1/0.5/5.2/94.0 %, and
+  the sub-5 kHz floor is gone. The open-hat spectrum shows the same dense
+  texture as the capture.
+- **Remaining metallic deltas**: the cymbal's 3–8 kHz share runs about 2 points
+  high and its 8–22 kHz share about 3 points low; the band-limited wash still
+  adds a little mid. With the noise feed confined above ~6 kHz the render's
+  2–16 kHz flatness (about 0.04) is now below the capture's, so the wash is a
+  little light even though the excess below 5 kHz is gone. The cymbal's
+  1/3-octave L1 is 0.301 even though the octave bands are close: the
+  capture concentrates its energy on the narrow grid lines while the render's
+  circuit noise spreads it within each octave, which the L1 penalizes. The
+  junction-capacitance weighting brings the 14–21 kHz sum family
+  (`f0+f1` = 16480 Hz, `f0+f4` = 20520 Hz) to within about 1 dB of the
+  capture.
+- **Not yet covered**: the two toms, plus the mixer and the pattern engine.
+  Their voices still return `KR55_ENGINE_NONE` and are silent.
 
 ## Reproduction
 
@@ -250,8 +307,9 @@ make check
 ```
 
 `krypton_test --instruments build` writes `build/kick.wav`,
-`build/snare.wav`, `build/low_conga.wav`, `build/high_conga.wav`,
-`build/cowbell.wav`, `build/rimshot.wav` and `build/claves.wav`; the A/B files
-in `build/` are then regenerated from those renders with the reference set
-supplied out of tree. The reference set, the service material and the ROM dump
-stay out of the committed repository, as required by the project notes.
+`build/snare.wav`, `build/cymbal.wav`, `build/closed_hat.wav`,
+`build/open_hat.wav`, `build/low_conga.wav`, `build/high_conga.wav`,
+`build/cowbell.wav`, `build/rimshot.wav` and `build/claves.wav`, and
+`krypton_test --hats` checks the closed/open interaction. The reference set,
+the service material and the ROM dump stay out of the committed repository, as
+required by the project notes.

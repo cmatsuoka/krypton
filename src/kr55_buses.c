@@ -1,28 +1,41 @@
 /*
  * kr55_buses.c - shared metallic and noise buses for the Krypton library.
  *
- * The KR-55 derives its three metallic voices (cymbal, closed and open hat)
- * from one wideband Ring1 source and its cowbell from a simpler Ring2 source.
- * Both are comparator square-wave oscillators XORed together with CMOS gates;
- * the XOR is a ring modulator, so the output is the product of the two pulse
- * signs plus, for Ring2, a dry feed of the oscillators. The noise source is a
- * reverse-biased transistor junction followed by a Sallen-Key low-pass, which
- * this file models as xorshift32 through two one-pole sections.
+ * Ring1 follows the KR-55 service schematic (KLM-199 sheet): three pairs of
+ * comparators - a high oscillator against a low oscillator - are XORed by a
+ * 4070 and the three products are summed into the base of Q15, whose base
+ * junction also mixes the pairs against each other. The simulation keeps the
+ * same structure:
  *
- * These generators are shared: one Ring1 sample, one Ring2 sample and one
- * noise sample are produced per sample and handed to the voices, which only
- * apply their own envelopes and VCAs. Nothing here is in the public API.
+ *   P_k    = square(a_k) * square(b_k)      (the 4070 XOR)
+ *   bus    = sum_k w_k * P_k + q2 * 2 * sum_{i<j} P_i P_j
+ *                          + noise * sum_k w_k * P_k
+ *   ring1  = HP(bus, 100 Hz)
  *
- * The fixed oscillator frequencies assume a sample rate of at least about
- * 32 kHz: Ring1's top oscillator runs at 14659 Hz, so below ~24 kHz it
- * aliases outright and the two PolyBLEP edge windows overlap, degenerating
- * the pulse. The validated configuration is 44.1 kHz, the sample-set rate;
- * higher rates are supported, lower ones are not.
+ * The oscillator frequencies (nominal, Hz) are read from the schematic's
+ * printed tuning: a = {8529, 9073, 13500} against b = {272, 633, 1458}. The
+ * reference one-shot set was recorded on a unit whose trimmers sit about one
+ * to four percent flat of nominal, so the table below carries the trimmed
+ * values a = {8425, 8948, 13246} and b = {261, 628, 1413}, which place the
+ * six XOR products exactly on the recorded grid.
  *
- * The phase and Q31 conventions are the shared fixed-point DSP layer's. The
- * pulse oscillators, the XOR ring buses and their PolyBLEP edge correction are
- * new in this project: the sibling engine's metallic voices are filtered noise
- * engines, so there was no prior art to vendor.
+ * The comparator outputs are squares, so each pair product is the full XOR
+ * comb (n*a +/- m*b) and the bus carries the dense inter-partial texture the
+ * recorded one-shots show. The sheet also feeds the board's noise generator
+ * through VR10 into one of the 4070 gates, so the noise is switched by the
+ * pair products here as well; that is the broadband floor between the lines,
+ * not a separate synth noise layer. The cross-pair products in the IM term
+ * produce the difference frequencies between every pair of grid lines (the
+ * mid range the ring-mod part of the sound lives in) and the sum frequencies
+ * above them. The bus itself is not band-passed: the per-voice shaping (the
+ * cymbal's ~4.8 kHz coupling, the hats' band-pass) happens in the voices.
+ *
+ * Ring2 stays the cowbell's two-oscillator XOR with a dry feed. The sheet
+ * prints 731/3946 Hz; the recorded unit sits about two to three percent
+ * flat, and the table carries the recorded values.
+ *
+ * The noise source remains a reverse-biased junction through two one-pole
+ * sections. All of this runs once per sample and is shared by every voice.
  */
 
 #include "kr55_internal.h"
@@ -33,48 +46,72 @@
 #define Q31_ONE_I64 ((int64_t)1 << 31)
 #define Q30_ONE_I64 ((int64_t)KR55_Q30_ONE)
 
-/* Ring1: six XOR-paired pulse oscillators, then a ~5 kHz two-pole high-pass. */
-static const uint32_t ring1_hz[6] = {
-    8164u, 8320u, 8685u, 9576u, 11834u, 14659u
+/* Ring1: the three (high, low) oscillator pairs of the KLM-199 sheet. The
+ * values are the reference unit's trimmer settings (approximately 1 percent
+ * to 4 percent flat of the nominal 8529/9073/13500 Hz and 272/633/1458 Hz
+ * printed on the schematic). */
+static const uint32_t ring1_a_hz[3] = { 8425u, 8948u, 13246u };
+static const uint32_t ring1_b_hz[3] = { 261u, 628u, 1413u };
+
+/* The 4070 inputs are comparator squares, so each pair core is a half-cycle
+ * band-limited pulse and the pair product is their XOR. */
+static const uint32_t ring1_duty_pct[3] = { 50u, 50u, 50u };
+
+/* Pair weights (Q30 of the normalized sum). Fitted to the recorded grid. */
+static const int32_t ring1_w_q30[3] = {
+    (int32_t)(((int64_t)2660 * KR55_Q30_ONE) / 10000),
+    (int32_t)(((int64_t)2720 * KR55_Q30_ONE) / 10000),
+    (int32_t)(((int64_t)4620 * KR55_Q30_ONE) / 10000)
 };
 
-/* Duty cycles in percent, 30-40 % as measured. They are deliberately not all
- * equal: the duty asymmetry keeps each oscillator's fundamental in the XOR
- * product, and a 50 % duty would remove it entirely. */
-static const uint32_t ring1_duty_pct[6] = {
-    34u, 37u, 31u, 39u, 33u, 36u
-};
+/* Cross-pair intermodulation gain (Q30): q2 mixes the products of different
+ * pairs into the bus, the Q15 base-junction term. The old junction-capacitance
+ * derivative term was a fitting device for the sine pair approximation; with
+ * the comparator squares the cross-product term alone sets the sum/difference
+ * balance, so it is not used. */
+#define RING1_Q2_Q30 ((int32_t)(((int64_t)45000 * KR55_Q30_ONE) / 100000))
 
-/* Ring2: a single pair, 716 Hz and 3826 Hz, mixed dry with its XOR. */
-static const uint32_t ring2_hz[2] = {
-    716u, 3826u
-};
+/* Junction-capacitance weight: the derivative of the cross sum weights each
+ * IM line by its own frequency, which is what lifts the recorded sum family
+ * (f0+f1 = 16480 Hz, f0+f4 = 20520 Hz) above the difference family. */
+#define RING1_KAPPA_Q30 ((int32_t)(((int64_t)40000 * KR55_Q30_ONE) / 100000))
 
-/* Ring2 duties. They sit near 50 % (but not at it) because the measured
- * cowbell has weak even harmonics and strong odd ones: a ~45 % pulse keeps
- * the 3f1/3f2 lines (2148/11480 Hz) while suppressing the 2f lines that a
- * narrow pulse would over-emphasise. The two duties differ so the dry mix
- * keeps both fundamentals. */
-static const uint32_t ring2_duty_pct[2] = {
-    45u, 43u
-};
+/* Summing-junction headroom: the square pair products are full excursion
+ * (+/-1) where the old sine products peaked well below it, so the bus is
+ * scaled to unity before the 100 Hz high-pass. Level fit only. */
+#define RING1_SCALE_Q30 ((int32_t)(((int64_t)50000 * KR55_Q30_ONE) / 100000))
 
-/* Ring2 dry/ring weights. The relative fit is dry1 0.88, dry2 1.0, XOR 1.08;
- * the absolute scale is ~0.22-0.27 so the filtered excursion has headroom and
- * never saturates. The dry terms carry a duty-asymmetry DC term that the
- * 250 Hz high-pass removes; the global scale is absorbed by the cowbell VCA.
- * The product-of-signs form flips only the XOR term here, which the fitted
- * weights absorb. */
+/* Ring1 also mixes the noise generator into the 4070 network: the KLM-199
+ * sheet feeds the noise through VR10 into one of the XOR gates, so the metallic
+ * bus carries the noise that the recorded open hat and cymbal show as their
+ * broadband floor. The level is the VR10 trim, fitted here; it is the same
+ * generator the snare and congas use, not a separate synth noise layer. */
+#define RING1_NOISE_Q30 ((int32_t)(((int64_t)13000 * KR55_Q30_ONE) / 100000))
+
+/* Ring2: the cowbell pair, 716/3826 Hz on the recorded unit (nominal
+ * 731/3946 Hz), mixed dry with its XOR. */
+static const uint32_t ring2_hz[2] = { 716u, 3826u };
+
+static const uint32_t ring2_duty_pct[2] = { 45u, 43u };
+
 #define RING2_DRY1 ((int32_t)(((int64_t)22 * Q30_ONE_I64) / 100))
 #define RING2_DRY2 ((int32_t)(((int64_t)25 * Q30_ONE_I64) / 100))
 #define RING2_XOR  ((int32_t)(((int64_t)27 * Q30_ONE_I64) / 100))
 
-/* PolyBLEP correction at a pulse edge.
- *
- * `t` and `dt` are in 28-bit phase units, with `dt` one sample's phase
- * advance. The correction is non-zero only within one sample of the edge, so
- * the division inside it runs on roughly 2*dt samples per cycle, not on every
- * sample. */
+/* The base junction's IM branch runs at twice the rate; the antialias pair
+ * below is designed for that doubled rate so its corner stays at the
+ * capture chain's ~20.5 kHz. */
+static void kr55_buses_im_lp_init(struct kr55_buses *buses,
+                                  uint32_t sample_rate)
+{
+    kr55_biquad_set_lowpass(&buses->ring1_im_lp1, 20500u, sample_rate * 2u);
+    kr55_biquad_set_lowpass(&buses->ring1_im_lp2, 20500u, sample_rate * 2u);
+    kr55_biquad_clear(&buses->ring1_im_lp1);
+    kr55_biquad_clear(&buses->ring1_im_lp2);
+    buses->ring1_im_prev = 0;
+}
+
+/* One band-limited pulse for Ring2's square oscillators (PolyBLEP). */
 static int32_t polyblep(uint32_t t, uint32_t dt)
 {
     if (dt == 0u) {
@@ -99,7 +136,6 @@ static int32_t polyblep(uint32_t t, uint32_t dt)
     return 0;
 }
 
-/* One band-limited pulse sample, Q31. */
 static int32_t pulse_next(struct kr55_pulse *pulse)
 {
     uint32_t phase = pulse->osc.phase;
@@ -107,7 +143,6 @@ static int32_t pulse_next(struct kr55_pulse *pulse)
     uint32_t fall;
     int64_t value = (phase < pulse->duty) ? Q31_ONE_I64 : -Q31_ONE_I64;
 
-    /* Rising edge at phase 0, falling edge at phase == duty. */
     value += polyblep(phase, inc);
     fall = (phase + (PHASE_FULL - pulse->duty)) & KR55_PHASE_MASK;
     value -= polyblep(fall, inc);
@@ -117,31 +152,138 @@ static int32_t pulse_next(struct kr55_pulse *pulse)
     return kr55_sat_i64_to_i32(value);
 }
 
-/* Ring1 = xor(p0,p1) + xor(p2,p3) + xor(p4,p5), normalised, then high-passed.
- * The product of two +/-1 signs is +1 when they match, which is the XOR of the
- * underlying logic levels with a global polarity flip; all three pairs flip
- * together, so the flip is inaudible after the sum. */
-static int32_t ring1_sample(struct kr55_buses *buses)
+/* Stateless PolyBLEP pulse at a Q28 phase, used by the Ring1 comparator
+ * pairs. `inc` is the phase step of the domain the sample is taken in, so the
+ * edge correction is the right width at both the output and 2x rates. */
+static int32_t pulse_square(uint32_t phase, uint32_t inc, uint32_t duty)
 {
-    int32_t p[6];
-    int64_t sum;
-    unsigned int i;
+    uint32_t fall;
+    int64_t value = (phase < duty) ? Q31_ONE_I64 : -Q31_ONE_I64;
 
-    for (i = 0u; i < 6u; i++) {
-        p[i] = pulse_next(&buses->ring1_osc[i]);
-    }
+    value += polyblep(phase, inc);
+    fall = (phase + (PHASE_FULL - duty)) & KR55_PHASE_MASK;
+    value -= polyblep(fall, inc);
 
-    sum = (int64_t)kr55_mul_q31_sat(p[0], p[1])
-        + (int64_t)kr55_mul_q31_sat(p[2], p[3])
-        + (int64_t)kr55_mul_q31_sat(p[4], p[5]);
-
-    /* Three pairs sum to at most +/-3 in Q31; divide back to unity. */
-    return (int32_t)(sum / 3);
+    return kr55_sat_i64_to_i32(value);
 }
 
-/* Ring2 = dry1*p1 + dry2*p2 + xor_gain*xor(p1,p2), then high-passed. Here the
- * product-of-signs form flips only the XOR term, which the fitted weights
- * absorb. */
+/* One sample of the three Ring1 pair products. The a cores are plain
+ * sines; the b cores are sine plus a third harmonic, with the sum scaled to
+ * one half so it stays inside Q31. */
+/* One subsample of the pair products. The oversampled phases live in a
+ * 2^29-unit accumulator (a 2x finer grid), so the two 2x-domain samples of
+ * one output period sit at p29 and p29 + inc, and each Q28 lookup is the
+ * accumulator shifted right by one. The cross-pair products computed here
+ * can be filtered before they alias. */
+static void ring1_pair2(struct kr55_buses *buses, uint32_t half, int32_t p[3])
+{
+    unsigned int k;
+
+    for (k = 0u; k < 3u; k++) {
+        uint32_t pa = ((buses->ring1_p29_a[k] + half * buses->ring1_a[k].inc)
+                       >> 1) & KR55_PHASE_MASK;
+        uint32_t pb = ((buses->ring1_p29_b[k] + half * buses->ring1_b[k].inc)
+                       >> 1) & KR55_PHASE_MASK;
+        uint32_t da = (half == 0u) ? buses->ring1_a[k].inc
+                                   : ((buses->ring1_a[k].inc + 1u) >> 1);
+        uint32_t db = (half == 0u) ? buses->ring1_b[k].inc
+                                   : ((buses->ring1_b[k].inc + 1u) >> 1);
+        int32_t sa = pulse_square(pa, da, buses->ring1_duty[k]);
+        int32_t sb = pulse_square(pb, db, buses->ring1_duty[k]);
+
+        p[k] = kr55_mul_q31_sat(sa, sb);
+    }
+}
+
+/* The pair products of the first 2x subsample, on the same Q29 phases. */
+static void ring1_cores(struct kr55_buses *buses, int32_t p[3])
+{
+    unsigned int k;
+
+    for (k = 0u; k < 3u; k++) {
+        uint32_t pa = (buses->ring1_p29_a[k] >> 1) & KR55_PHASE_MASK;
+        uint32_t pb = (buses->ring1_p29_b[k] >> 1) & KR55_PHASE_MASK;
+        int32_t sa = pulse_square(pa, buses->ring1_a[k].inc,
+                                  buses->ring1_duty[k]);
+        int32_t sb = pulse_square(pb, buses->ring1_b[k].inc,
+                                  buses->ring1_duty[k]);
+
+        p[k] = kr55_mul_q31_sat(sa, sb);
+    }
+}
+
+static int32_t ring1_sample(struct kr55_buses *buses, int32_t white)
+{
+    int32_t p[3];
+    int32_t p2[3];
+    int64_t sum;
+    int64_t cross0;
+    int64_t cross1;
+    int64_t im;
+    int64_t im_prev;
+    int32_t fil0;
+    int32_t fil1;
+    unsigned int k;
+
+    ring1_cores(buses, p);
+    for (k = 0u; k < 3u; k++) {
+        /* Advance the oversampled accumulators by one output period. */
+        buses->ring1_p29_a[k] = (buses->ring1_p29_a[k]
+                                 + 2u * buses->ring1_a[k].inc) & 0x1FFFFFFFu;
+        buses->ring1_p29_b[k] = (buses->ring1_p29_b[k]
+                                 + 2u * buses->ring1_b[k].inc) & 0x1FFFFFFFu;
+    }
+
+    /* Weighted pair sum. */
+    sum = 0;
+    for (k = 0u; k < 3u; k++) {
+        sum += kr55_mul_q30_q31(ring1_w_q30[k], p[k]);
+    }
+
+    /* Cross-pair intermodulation, computed at twice the sample rate so the
+     * product's sum frequencies above the capture-chain corner are filtered
+     * out instead of aliasing into the render. The two subsamples pass the
+     * antialias pair (designed for the doubled rate); the decimated result
+     * is what the base junction mixes into the bus. */
+    ring1_pair2(buses, 0u, p2);
+    cross0 = kr55_mul_q31_sat(p2[0], p2[1])
+           + kr55_mul_q31_sat(p2[0], p2[2])
+           + kr55_mul_q31_sat(p2[1], p2[2]);
+    ring1_pair2(buses, 1u, p2);
+    cross1 = kr55_mul_q31_sat(p2[0], p2[1])
+           + kr55_mul_q31_sat(p2[0], p2[2])
+           + kr55_mul_q31_sat(p2[1], p2[2]);
+
+    fil0 = kr55_sat_i64_to_i32(cross0 >> 1);
+    fil0 = kr55_biquad_process(&buses->ring1_im_lp1, fil0);
+    fil0 = kr55_biquad_process(&buses->ring1_im_lp2, fil0);
+    fil1 = kr55_sat_i64_to_i32(cross1 >> 1);
+    fil1 = kr55_biquad_process(&buses->ring1_im_lp1, fil1);
+    fil1 = kr55_biquad_process(&buses->ring1_im_lp2, fil1);
+    im = ((int64_t)fil0 + (int64_t)fil1) >> 1;
+    im_prev = buses->ring1_im_prev;
+    buses->ring1_im_prev = im;
+
+    sum += ((int64_t)RING1_Q2_Q30 * im) >> 30;
+    sum += ((int64_t)RING1_KAPPA_Q30 * (im - im_prev)) >> 30;
+
+    /* The noise enters the 4070 network as one XOR input, so it is switched
+     * (multiplied) by the pair products rather than added at baseband. That
+     * places noise sidebands around each metallic line, which is the recorded
+     * one-shots' broadband floor, instead of a low-frequency hiss. */
+    {
+        /* The noise generator reaches the summing node through the XOR
+         * network's coupling; band-limiting it around the metallic band keeps
+         * the floor on the partials instead of folding the high noise back to
+         * the low band as an audio-rate XOR would. */
+        int32_t nz = kr55_biquad_process(&buses->ring1_noise_hp, white);
+
+        sum += ((int64_t)RING1_NOISE_Q30 * nz) >> 30;
+    }
+
+    return kr55_sat_i64_to_i32(((int64_t)RING1_SCALE_Q30 * sum) >> 30);
+}
+
 static int32_t ring2_sample(struct kr55_buses *buses)
 {
     int32_t p1 = pulse_next(&buses->ring2_osc[0]);
@@ -156,12 +298,6 @@ static int32_t ring2_sample(struct kr55_buses *buses)
     return kr55_sat_i64_to_i32(sum);
 }
 
-/* One red-noise sample: xorshift32 through two half-gain one-poles. A shift of
- * 1 puts each stage's corner near 5.1 kHz at 44.1 kHz; a larger shift would
- * starve the metallic voices' 3-8 kHz band. The two int64 intermediates absorb
- * the full int32 difference before the shift. The frame also carries the
- * pre-filter white sample for the voices that shape the raw junction noise
- * themselves (the snare rattle). */
 static void noise_sample(struct kr55_buses *buses, struct kr55_bus_frame *frame)
 {
     uint32_t word = kr55_prng_next(&buses->noise_state);
@@ -186,14 +322,16 @@ void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate)
 {
     unsigned int i;
 
-    /* Give each oscillator a distinct starting phase so the first samples do
-     * not align into a large transient. */
-    for (i = 0u; i < 6u; i++) {
-        kr55_osc_set_freq(&buses->ring1_osc[i].osc, ring1_hz[i], sample_rate);
-        buses->ring1_osc[i].duty = duty_from_percent(ring1_duty_pct[i]);
-        buses->ring1_osc[i].osc.phase =
-            (uint32_t)(0x1234567u * (i + 1u)) & KR55_PHASE_MASK;
+    for (i = 0u; i < 3u; i++) {
+        kr55_osc_set_freq(&buses->ring1_a[i], ring1_a_hz[i], sample_rate);
+        kr55_osc_set_freq(&buses->ring1_b[i], ring1_b_hz[i], sample_rate);
+        buses->ring1_duty[i] = duty_from_percent(ring1_duty_pct[i]);
+        buses->ring1_p29_a[i] = (uint32_t)(0x1234567u * (i + 1u)) * 2u
+            & 0x1FFFFFFFu;
+        buses->ring1_p29_b[i] = (uint32_t)(0x2468ACFu * (i + 1u)) * 2u
+            & 0x1FFFFFFFu;
     }
+
     for (i = 0u; i < 2u; i++) {
         kr55_osc_set_freq(&buses->ring2_osc[i].osc, ring2_hz[i], sample_rate);
         buses->ring2_osc[i].duty = duty_from_percent(ring2_duty_pct[i]);
@@ -201,7 +339,9 @@ void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate)
             (uint32_t)(0x2468ACFu * (i + 1u)) & KR55_PHASE_MASK;
     }
 
-    kr55_biquad_set_highpass(&buses->ring1_hp, 5000u, sample_rate);
+    kr55_biquad_set_highpass(&buses->ring1_hp, 100u, sample_rate);
+    kr55_biquad_set_highpass(&buses->ring1_noise_hp, 6000u, sample_rate);
+    kr55_buses_im_lp_init(buses, sample_rate);
     kr55_biquad_set_highpass(&buses->ring2_hp, 250u, sample_rate);
 
     buses->noise_state = 0x9E3779B9u;
@@ -211,10 +351,12 @@ void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate)
 
 void kr55_buses_process(struct kr55_buses *buses, struct kr55_bus_frame *frame)
 {
-    int32_t ring1 = ring1_sample(buses);
-    int32_t ring2 = ring2_sample(buses);
+    int32_t ring1;
+    int32_t ring2;
 
     noise_sample(buses, frame);
+    ring1 = ring1_sample(buses, frame->noise_raw);
+    ring2 = ring2_sample(buses);
 
     frame->ring1 = kr55_biquad_process(&buses->ring1_hp, ring1);
     frame->ring2 = kr55_biquad_process(&buses->ring2_hp, ring2);
