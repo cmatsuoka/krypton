@@ -18,11 +18,13 @@
  *                       saturation and mono delivery
  *   --silence [path]    render silence, check it, and write a WAV file
  *   --rhythm [path]     check and render two bars of the Rumba pattern
+ *   --intro-fill [path] render intro, normal Rumba and a fill-in
  *
  * Exit status is 0 when every check passed, 1 otherwise.
  */
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +45,18 @@ static int failures = 0;
 static void fail(const char *what)
 {
     printf("FAIL: %s\n", what);
+    failures++;
+}
+
+static void failf(const char *format, ...)
+{
+    va_list args;
+
+    printf("FAIL: ");
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+    printf("\n");
     failures++;
 }
 
@@ -2503,6 +2517,281 @@ static int command_rhythm(const char *path, krypton_variation render_variation)
     return failures == 0 ? 0 : 1;
 }
 
+/* Run the sequencer to the next step boundary through the internal tick. The
+ * step period is a whole-plus-fraction sample count, so this is independent of
+ * the fractional frame arithmetic an audio render would need. */
+static void tick_one_step(struct kr55_context_s *ctx)
+{
+    uint8_t step = ctx->sequencer.step;
+    uint8_t mode = ctx->sequencer.mode;
+    uint32_t guard = 0u;
+
+    do {
+        (void)kr55_pattern_tick(ctx);
+        guard++;
+    } while ((guard < 40000u) && (ctx->sequencer.running != 0u) &&
+             (ctx->sequencer.step == step) &&
+             (ctx->sequencer.mode == mode));
+}
+
+static void tick_steps(struct kr55_context_s *ctx, unsigned int count)
+{
+    unsigned int i;
+
+    for (i = 0u; i < count; i++) {
+        tick_one_step(ctx);
+    }
+}
+
+static int command_intro_fill(const char *path)
+{
+    static const struct {
+        krypton_instr instr;
+        const char *grid;
+    } intro_expected[] = {
+        { KRYPTON_INSTR_BASS_DRUM, "O-------OO-OO-O-" },
+        { KRYPTON_INSTR_SNARE, "--------O---O-O-" },
+        { KRYPTON_INSTR_CYMBAL, "--------OO-OO-O-" },
+        { KRYPTON_INSTR_CLOSED_HAT, "O-O-O-O-OO-OO-O-" },
+        { KRYPTON_INSTR_LOW_CONGA, "------O-O---O-O-" },
+        { KRYPTON_INSTR_HIGH_CONGA, "--------OO-OO---" },
+        { KRYPTON_INSTR_CLAVES, "--------O---O---" }
+    }, fill_expected[] = {
+        { KRYPTON_INSTR_BASS_DRUM, "O--O--O-O--O--O-" },
+        { KRYPTON_INSTR_SNARE, "O--O--O-O--O--O-" },
+        { KRYPTON_INSTR_CYMBAL, "--------O--O--O-" },
+        { KRYPTON_INSTR_CLOSED_HAT, "----------------" },
+        { KRYPTON_INSTR_LOW_CONGA, "-----------O--O-" },
+        { KRYPTON_INSTR_HIGH_CONGA, "--------O--O----" },
+        { KRYPTON_INSTR_CLAVES, "----------------" }
+    };
+    const struct kr55_pattern *intro =
+        kr55_pattern_intro((uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE);
+    const struct kr55_pattern *fill =
+        kr55_pattern_fill((uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE);
+    const uint32_t sample_rate = KRYPTON_DEFAULT_SAMPLE_RATE;
+    size_t measure = (size_t)(2.0 * (double)sample_rate + 0.5);
+    size_t frames = 5u * measure;
+    size_t offset = 0u;
+    int16_t *buffer;
+    krypton_context ctx;
+    struct kr55_context_s *internal;
+    size_t row;
+    size_t i;
+    int before;
+
+    if ((intro == 0) || (intro->steps != 16u) || (fill == 0) ||
+        (fill->steps != 16u)) {
+        fail("the Rumba group intro or fill-in is missing");
+        return 1;
+    }
+
+    /* The ROM bytes decode against the documented intro and fill charts. */
+    before = failures;
+    for (row = 0u; row < sizeof(intro_expected) / sizeof(intro_expected[0]);
+         row++) {
+        for (i = 0u; i < 16u; i++) {
+            unsigned int intro_mask = kr55_pattern_step_voices(
+                (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE, intro->rom[i]);
+            unsigned int fill_mask = kr55_pattern_step_voices(
+                (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE, fill->rom[i]);
+            int intro_hit =
+                (int)((intro_mask >> (unsigned int)intro_expected[row].instr) &
+                      1u);
+            int fill_hit =
+                (int)((fill_mask >> (unsigned int)fill_expected[row].instr) &
+                      1u);
+
+            if ((intro_hit != 0) != (intro_expected[row].grid[i] == 'O')) {
+                failf("Rumba intro instrument %lu step %lu", (unsigned long)row,
+                      (unsigned long)i);
+            }
+            if ((fill_hit != 0) != (fill_expected[row].grid[i] == 'O')) {
+                failf("Rumba fill instrument %lu step %lu",
+                      (unsigned long)row, (unsigned long)i);
+            }
+        }
+    }
+    if (failures == before) {
+        ok("the Mambo/Rumba/Beguine intro and fill decode against the chart");
+    }
+
+    /* State-machine checks, driven step by step rather than by frame counts. */
+    ctx = krypton_create_context(sample_rate);
+    if (ctx == 0) {
+        fail("out of memory");
+        return 1;
+    }
+    internal = (struct kr55_context_s *)ctx;
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_B);
+    krypton_set_tempo(ctx, 120u, 0u);
+
+    if (krypton_intro_fill_lamps(ctx) != KRYPTON_LAMP_INTRO) {
+        fail("the stopped intro lamp is not lit");
+    } else {
+        ok("the intro lamp lights while stopped");
+    }
+
+    /* Stopped press: the intro plays, then the main pattern starts. */
+    krypton_intro_fill(ctx);
+    if ((krypton_running(ctx) == 0) ||
+        (internal->sequencer.mode != (uint8_t)KR55_MODE_INTRO)) {
+        fail("the stopped intro/fill press did not start the intro");
+    }
+    tick_steps(internal, 16u);
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_MAIN) ||
+        (internal->sequencer.step != 0u)) {
+        fail("the intro did not continue into the main pattern");
+    } else if ((krypton_intro_fill_lamps(ctx) & KRYPTON_LAMP_FILL_IN) == 0u) {
+        fail("the fill-in lamp is not lit in the main pattern");
+    } else {
+        ok("the intro continues into the main pattern");
+    }
+
+    /* The short fill: a press in the last two beats plays the intro's tail,
+     * aligned to land on the bar line, then resumes the main pattern. */
+    tick_steps(internal, 24u);
+    if ((internal->sequencer.step != 24u) ||
+        ((krypton_intro_fill_lamps(ctx) & KRYPTON_LAMP_INTRO) == 0u)) {
+        fail("the short fill window does not start at the third beat");
+    }
+    krypton_intro_fill(ctx);
+    if (internal->sequencer.short_pending == 0u) {
+        fail("the late press did not arm the short fill");
+    }
+    tick_one_step(internal);
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_INTRO) ||
+        (internal->sequencer.active != intro)) {
+        fail("the short fill did not start the intro tail");
+    } else {
+        ok("the short fill plays the intro's tail");
+    }
+    for (i = 9u; i < 16u; i++) {
+        if (internal->sequencer.step != (uint8_t)i) {
+            failf("the short fill tail step %lu is wrong", (unsigned long)i);
+            break;
+        }
+        tick_one_step(internal);
+    }
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_MAIN) ||
+        (internal->sequencer.step != 0u)) {
+        fail("the short fill did not resume the main pattern on the bar line");
+    } else {
+        ok("the short fill resumes the main pattern on the bar line");
+    }
+
+    /* A press on the very last step has no room for the short fill, so it
+     * falls back to a full fill at the next measure instead of being dropped. */
+    tick_steps(internal, 31u);
+    if (internal->sequencer.step != 31u) {
+        fail("the playhead did not reach the last step");
+    }
+    krypton_intro_fill(ctx);
+    tick_one_step(internal);
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_FILL) ||
+        (internal->sequencer.step != 0u)) {
+        fail("a press on the last step was dropped");
+    } else {
+        ok("a press on the last step starts a full fill instead");
+    }
+    tick_steps(internal, 16u);
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_MAIN) ||
+        (internal->sequencer.step != 16u)) {
+        fail("the late fill did not resume the main pattern in phase");
+    } else {
+        ok("the late fill resumes the main pattern in phase");
+    }
+
+    /* A full fill-in: request it early, and let it replace the next measure. */
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_B);
+    krypton_start(ctx);
+    krypton_intro_fill(ctx);
+    if (internal->sequencer.fill_pending == 0u) {
+        fail("the running intro/fill press did not request a fill");
+    }
+    tick_steps(internal, 16u);
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_FILL) ||
+        (internal->sequencer.step != 0u)) {
+        fail("the fill-in did not start at the measure boundary");
+    } else {
+        ok("the fill-in starts at the next measure");
+    }
+    tick_steps(internal, 16u);
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_MAIN) ||
+        (internal->sequencer.step != 0u)) {
+        fail("the fill-in did not return to the main pattern");
+    } else {
+        ok("the fill-in returns to the main pattern");
+    }
+
+    /* A group with neither an intro nor a pattern: the button is a no-op. */
+    krypton_stop(ctx);
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_1_WALTZ, KRYPTON_VARIATION_A);
+    krypton_intro_fill(ctx);
+    if (krypton_running(ctx) != 0) {
+        fail("the button started a group with no pattern");
+    } else {
+        ok("the button does nothing for a group with no pattern");
+    }
+
+    /* An intro with no main pattern must stop cleanly instead of crashing. */
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_B);
+    internal->sequencer.pattern = 0;
+    internal->sequencer.steps = 0u;
+    krypton_intro_fill(ctx);
+    tick_steps(internal, 16u);
+    if ((krypton_running(ctx) != 0) || (internal->sequencer.active != 0)) {
+        fail("an intro with no main pattern did not stop cleanly");
+    } else {
+        ok("an intro with no main pattern stops cleanly");
+    }
+
+    krypton_destroy_context(ctx);
+
+    /* Render an arrangement for listening: intro, two bars, a fill, and the
+     * resumed pattern. */
+    buffer = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    ctx = krypton_create_context(sample_rate);
+    if ((ctx == 0) || (buffer == 0)) {
+        free(buffer);
+        krypton_destroy_context(ctx);
+        fail("out of memory");
+        return 1;
+    }
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_B);
+    krypton_set_tempo(ctx, 120u, 0u);
+    krypton_intro_fill(ctx);
+    krypton_process(ctx, buffer + offset * 2u, measure);
+    offset += measure;
+    krypton_process(ctx, buffer + offset * 2u, measure);
+    offset += measure;
+    krypton_intro_fill(ctx);
+    krypton_process(ctx, buffer + offset * 2u, measure);
+    offset += measure;
+    krypton_process(ctx, buffer + offset * 2u, 2u * measure);
+    offset += 2u * measure;
+
+    if ((buffer_is_silent(buffer, frames) != 0) || (offset != frames)) {
+        fail("the intro/fill replay is silent or short");
+    } else {
+        ok("the intro/fill replay sounds across the arrangement");
+    }
+
+    if (wav_write_stereo16(path, buffer, frames, sample_rate) != 0) {
+        failf("could not write %s", path);
+    } else {
+        printf("ok  : wrote %s (%lu frames)\n", path, (unsigned long)frames);
+    }
+
+    free(buffer);
+    krypton_destroy_context(ctx);
+    return failures == 0 ? 0 : 1;
+}
+
 static void usage(const char *program)
 {
     printf("usage: %s <command>\n\n", program);
@@ -2530,6 +2819,9 @@ static void usage(const char *program)
            "                     check the Rumba group, render two bars of the\n"
            "                     selected variation and write a WAV file\n"
            "                     (default: path build/rumba.wav, variation b)\n"
+           "  --intro-fill [path]\n"
+           "                     render intro, normal Rumba and a fill-in\n"
+           "                     (default: build/rumba-intro-fill.wav)\n"
            "  --help             this text\n");
 }
 
@@ -2614,6 +2906,14 @@ int main(int argc, char **argv)
                              : "build/rumba.wav";
         }
         return command_rhythm(path, variation);
+    }
+    if (strcmp(command, "--intro-fill") == 0) {
+        if (argc > 2) {
+            path = argv[2];
+        } else {
+            path = "build/rumba-intro-fill.wav";
+        }
+        return command_intro_fill(path);
     }
     if (strcmp(command, "--help") == 0) {
         usage(argv[0]);

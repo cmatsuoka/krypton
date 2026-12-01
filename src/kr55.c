@@ -260,6 +260,22 @@ void krypton_stop(krypton_context handle)
     kr55_pattern_stop((struct kr55_context_s *)handle);
 }
 
+void krypton_intro_fill(krypton_context handle)
+{
+    kr55_pattern_intro_fill((struct kr55_context_s *)handle);
+}
+
+unsigned int krypton_intro_fill_lamps(const krypton_context handle)
+{
+    const struct kr55_context_s *ctx =
+        (const struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return 0u;
+    }
+    return ctx->sequencer.lamps;
+}
+
 void krypton_set_tempo(krypton_context handle, uint16_t bpm, uint16_t frac_q16)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;

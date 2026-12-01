@@ -152,6 +152,26 @@ void krypton_start(krypton_context ctx);
 /* Stop the clock. The voices already sounding decay normally. */
 void krypton_stop(krypton_context ctx);
 
+/* Panel Intro/Fill-in button. When stopped, start with the selected group's
+ * intro and continue into the main pattern; a group without a transcribed
+ * intro starts its main pattern instead, and one without either does nothing.
+ * When running the main pattern, request the fill-in at the next measure;
+ * during the last two beats of the second measure this instead plays the tail
+ * of the intro as the short fill, up to the next bar line, and then resumes
+ * the main pattern. The press is ignored while an intro or fill is already
+ * playing. */
+void krypton_intro_fill(krypton_context ctx);
+
+/* Bits returned by krypton_intro_fill_lamps(): the two control lamps above
+ * the Intro/Fill-in button, mirroring the panel. */
+#define KRYPTON_LAMP_INTRO 0x01u
+#define KRYPTON_LAMP_FILL_IN 0x02u
+
+/* Current state of the Intro/Fill-in lamps as a KRYPTON_LAMP_* bitmask. The
+ * intro lamp is lit while stopped, or while the short fill is available; the
+ * fill-in lamp is lit while the full fill-in is available or playing. */
+unsigned int krypton_intro_fill_lamps(const krypton_context ctx);
+
 /* Set the tempo as a whole BPM value plus a Q16 fraction of a BPM. The tempo
  * is clamped to the panel range of 38..380 BPM. */
 void krypton_set_tempo(krypton_context ctx, uint16_t bpm, uint16_t frac_q16);

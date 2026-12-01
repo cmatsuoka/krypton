@@ -527,8 +527,11 @@ struct kr55_pattern {
 };
 
 /* The pattern table is sparse until more rhythms are transcribed. A group or
- * variation without a pattern returns NULL. */
+ * variation without a pattern returns NULL. Intro and fill-in patterns are one
+ * per group, not per variation. */
 const struct kr55_pattern *kr55_pattern_lookup(uint8_t group, uint8_t variation);
+const struct kr55_pattern *kr55_pattern_intro(uint8_t group);
+const struct kr55_pattern *kr55_pattern_fill(uint8_t group);
 
 /* Resolve one ROM step byte of a group into a krypton_instr bit mask. */
 unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte);
@@ -537,6 +540,20 @@ unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte);
 #define KR55_DEFAULT_TEMPO_Q16 (120u * 65536u)
 #define KR55_MIN_TEMPO_Q16 (38u * 65536u)
 #define KR55_MAX_TEMPO_Q16 (380u * 65536u)
+
+/* The intro/fill-in button drives a two-lamp state machine. A stopped press
+ * plays the group's intro and then falls into the main pattern; a running
+ * press requests a fill-in at the next measure, or the short two-beat intro
+ * fill once the playhead enters the last two beats of the second measure (the
+ * window in which the left lamp is lit instead of the right one). */
+enum kr55_sequencer_mode {
+    KR55_MODE_MAIN = 0,
+    KR55_MODE_INTRO,
+    KR55_MODE_FILL
+};
+
+#define KR55_LAMP_LEFT_INTRO 0x01u
+#define KR55_LAMP_RIGHT_FILL 0x02u
 
 /* Rhythm sequencer state. The transport is started and stopped explicitly;
  * the step clock is an exact whole-plus-fraction sample period so fractional
@@ -550,12 +567,21 @@ struct kr55_sequencer {
     uint32_t step_samples;   /* length of the step in play */
     uint32_t step_pos;       /* samples left in the step in play */
     uint8_t step;            /* current step index */
-    uint8_t steps;           /* pattern length, 0 when none is selected */
+    uint8_t steps;           /* main pattern length, 0 when none is selected */
+    uint8_t active_steps;    /* length of the pattern being played */
     uint8_t running;
     uint8_t started;         /* the first step has fired */
     uint8_t group;
     uint8_t variation;
-    const struct kr55_pattern *pattern;
+    uint8_t mode;            /* enum kr55_sequencer_mode */
+    uint8_t fill_pending;    /* a running fill request waits for a measure */
+    uint8_t short_pending;   /* the short two-beat intro fill is armed */
+    uint8_t return_step;     /* main step to resume after intro/fill */
+    uint8_t lamps;           /* KR55_LAMP_* bits */
+    const struct kr55_pattern *pattern; /* selected main pattern */
+    const struct kr55_pattern *active;  /* pattern being played */
+    const struct kr55_pattern *intro;
+    const struct kr55_pattern *fill;
 };
 
 void kr55_pattern_init(struct kr55_context_s *ctx);
@@ -565,6 +591,7 @@ void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
 void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation);
 void kr55_pattern_start(struct kr55_context_s *ctx);
 void kr55_pattern_stop(struct kr55_context_s *ctx);
+void kr55_pattern_intro_fill(struct kr55_context_s *ctx);
 void kr55_pattern_set_tempo(struct kr55_context_s *ctx, uint32_t tempo_q16);
 /* Advance the clock by one sample. Returns non-zero when a step fired. */
 uint8_t kr55_pattern_tick(struct kr55_context_s *ctx);

@@ -226,6 +226,25 @@ static const struct kr55_pattern kr55_pattern_beguine = {
     KR55_PATTERN_MAX_STEPS, kr55_beguine_rom
 };
 
+/* Mambo/Rumba/Beguine intro and fill-in, one measure (16 steps) each. */
+static const uint8_t kr55_mambo_intro_rom[16] = {
+    0xf6, 0xff, 0xf7, 0xff, 0xf7, 0xff, 0xd7, 0xff,
+    0x10, 0xb2, 0xff, 0xb2, 0x10, 0xff, 0xd0, 0xff
+};
+
+static const uint8_t kr55_mambo_fill_rom[16] = {
+    0xfc, 0xff, 0xff, 0xfc, 0xff, 0xff, 0xfc, 0xff,
+    0xb8, 0xff, 0xff, 0x98, 0xff, 0xff, 0xd8, 0xff
+};
+
+static const struct kr55_pattern kr55_pattern_mambo_intro = {
+    16u, kr55_mambo_intro_rom
+};
+
+static const struct kr55_pattern kr55_pattern_mambo_fill = {
+    16u, kr55_mambo_fill_rom
+};
+
 /* Sparse pattern table: only the transcribed patterns have an entry. */
 static const struct kr55_pattern *const kr55_patterns
     [KRYPTON_RHYTHM_GROUP_COUNT][KRYPTON_VARIATION_COUNT] = {
@@ -237,6 +256,16 @@ static const struct kr55_pattern *const kr55_patterns
             &kr55_pattern_beguine
     };
 
+static const struct kr55_pattern *const kr55_intro_patterns
+    [KRYPTON_RHYTHM_GROUP_COUNT] = {
+        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE] = &kr55_pattern_mambo_intro
+    };
+
+static const struct kr55_pattern *const kr55_fill_patterns
+    [KRYPTON_RHYTHM_GROUP_COUNT] = {
+        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE] = &kr55_pattern_mambo_fill
+    };
+
 const struct kr55_pattern *kr55_pattern_lookup(uint8_t group, uint8_t variation)
 {
     if ((group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) ||
@@ -245,4 +274,20 @@ const struct kr55_pattern *kr55_pattern_lookup(uint8_t group, uint8_t variation)
     }
 
     return kr55_patterns[group][variation];
+}
+
+const struct kr55_pattern *kr55_pattern_intro(uint8_t group)
+{
+    if (group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) {
+        return 0;
+    }
+    return kr55_intro_patterns[group];
+}
+
+const struct kr55_pattern *kr55_pattern_fill(uint8_t group)
+{
+    if (group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) {
+        return 0;
+    }
+    return kr55_fill_patterns[group];
 }
