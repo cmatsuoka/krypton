@@ -85,25 +85,6 @@ void kr55_osc_set_freq(struct kr55_osc *osc, uint32_t freq_hz,
                        uint32_t sample_rate);
 int32_t kr55_sine_sample(const struct kr55_osc *osc);
 
-/* Staged one-pole envelope. HOLD is kept for gated voices. */
-enum kr55_env_stage {
-    KR55_ENV_IDLE = 0,
-    KR55_ENV_ATTACK,
-    KR55_ENV_DECAY,
-    KR55_ENV_HOLD,
-    KR55_ENV_RELEASE
-};
-
-struct kr55_env {
-    int32_t value;          /* Q30, clamped to [0, 1] on output */
-    int32_t target;         /* Q30 */
-    int32_t coef;           /* Q30 */
-    int32_t attack_coef;    /* Q30 */
-    int32_t decay_coef;     /* Q30 */
-    uint8_t stage;
-    uint8_t attack_to_hold;
-};
-
 int32_t kr55_env_coef_us(uint32_t time_us, uint32_t sample_rate);
 
 /* Q30 one-pole coefficient for a true time constant: coef = 1 - exp(-1/(tau*fs)).
@@ -112,11 +93,6 @@ int32_t kr55_env_coef_us(uint32_t time_us, uint32_t sample_rate);
  * exponential time constant. For a large tau*fs the first-order form 1/(tau*fs)
  * differs from 1 - exp(...) by well under a cent over the voice lengths. */
 int32_t kr55_one_pole_coef_us(uint32_t tau_us, uint32_t sample_rate);
-
-void kr55_env_trigger(struct kr55_env *env);
-void kr55_env_trigger_hold(struct kr55_env *env);
-void kr55_env_release(struct kr55_env *env, int32_t release_coef);
-int32_t kr55_env_process(struct kr55_env *env);
 
 /* Two-stage exponential envelope: the sum of a fast and a slow one-pole decay,
  * each started at full scale when the voice is triggered, with a short
@@ -321,7 +297,27 @@ struct kr55_buses {
     int64_t ring1_im_prev;
 };
 
+/* Which shared buses a render must generate. krypton_process derives this
+ * from the active voices once per buffer; a voice cannot become active while
+ * krypton_process is running, so the mask is an upper bound for the call. */
+enum kr55_bus_need {
+    KR55_BUS_NEED_RING1 = 1u << 0,
+    KR55_BUS_NEED_RING2 = 1u << 1,
+    KR55_BUS_NEED_NOISE = 1u << 2,
+    KR55_BUS_NEED_NOISE_RAW = 1u << 3,
+    KR55_BUS_NEED_ALL = KR55_BUS_NEED_RING1 | KR55_BUS_NEED_RING2 |
+                        KR55_BUS_NEED_NOISE | KR55_BUS_NEED_NOISE_RAW
+};
+
 void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate);
+/* Generate only the buses named in `need`; the other frame fields are zero.
+ * Ring1 reads the white noise internally, and the red noise needs the white
+ * source, so the white word is advanced whenever any bus except Ring2 is
+ * requested. */
+void kr55_buses_process_mask(struct kr55_buses *buses,
+                             struct kr55_bus_frame *frame,
+                             unsigned int need);
+/* Generate every bus. Used by the bus-level tests and diagnostics. */
 void kr55_buses_process(struct kr55_buses *buses, struct kr55_bus_frame *frame);
 
 /* Symmetric soft clip over [-3, 3]. The result is Q31 and may exceed 1.0 (up

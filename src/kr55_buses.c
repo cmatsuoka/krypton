@@ -296,12 +296,18 @@ static int32_t ring2_sample(struct kr55_buses *buses)
     return kr55_sat_i64_to_i32(sum);
 }
 
-static void noise_sample(struct kr55_buses *buses, struct kr55_bus_frame *frame)
+static void noise_sample(struct kr55_buses *buses, struct kr55_bus_frame *frame,
+                         int need_filtered)
 {
     uint32_t word = kr55_prng_next(&buses->noise_state);
     int32_t x = (int32_t)word;
 
     frame->noise_raw = x;
+
+    if (!need_filtered) {
+        frame->noise = 0;
+        return;
+    }
 
     buses->noise_y1 = (int32_t)((int64_t)buses->noise_y1
         + (((int64_t)x - (int64_t)buses->noise_y1) >> 1));
@@ -347,15 +353,41 @@ void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate)
     buses->noise_y2 = 0;
 }
 
+void kr55_buses_process_mask(struct kr55_buses *buses,
+                             struct kr55_bus_frame *frame,
+                             unsigned int need)
+{
+    int need_ring1 = (need & KR55_BUS_NEED_RING1) != 0u;
+    int need_ring2 = (need & KR55_BUS_NEED_RING2) != 0u;
+    int need_filtered = (need & KR55_BUS_NEED_NOISE) != 0u;
+
+    /* Ring1 switches the white source into its 4070 network and the red noise
+     * is derived from the same word, so the generator must run for either. */
+    if (need_ring1 || need_filtered ||
+        ((need & KR55_BUS_NEED_NOISE_RAW) != 0u)) {
+        noise_sample(buses, frame, need_filtered);
+    } else {
+        frame->noise_raw = 0;
+        frame->noise = 0;
+    }
+
+    if (need_ring1) {
+        frame->ring1 = kr55_biquad_process(&buses->ring1_hp,
+                                           ring1_sample(buses,
+                                                        frame->noise_raw));
+    } else {
+        frame->ring1 = 0;
+    }
+
+    if (need_ring2) {
+        frame->ring2 = kr55_biquad_process(&buses->ring2_hp,
+                                           ring2_sample(buses));
+    } else {
+        frame->ring2 = 0;
+    }
+}
+
 void kr55_buses_process(struct kr55_buses *buses, struct kr55_bus_frame *frame)
 {
-    int32_t ring1;
-    int32_t ring2;
-
-    noise_sample(buses, frame);
-    ring1 = ring1_sample(buses, frame->noise_raw);
-    ring2 = ring2_sample(buses);
-
-    frame->ring1 = kr55_biquad_process(&buses->ring1_hp, ring1);
-    frame->ring2 = kr55_biquad_process(&buses->ring2_hp, ring2);
+    kr55_buses_process_mask(buses, frame, KR55_BUS_NEED_ALL);
 }

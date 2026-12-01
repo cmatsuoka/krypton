@@ -1,10 +1,9 @@
 /*
  * kr55_dsp.c - shared fixed-point DSP primitives for the Krypton library.
  *
- * The oscillator, the staged one-pole envelope, the RBJ biquad and the
- * soft-clip shaper keep the formats of the shared fixed-point DSP layer. A
- * low-pass biquad design is added because only high-pass and band-pass were
- * available before.
+ * The oscillator, the RBJ biquad and the soft-clip shaper keep the formats of
+ * the shared fixed-point DSP layer. A low-pass biquad design is added because
+ * only high-pass and band-pass were available before.
  *
  * New in this project:
  *   - the two-stage exponential envelope (kr55_env2),
@@ -23,11 +22,6 @@
 
 #define Q30_ONE KR55_Q30_ONE
 #define Q31_ONE ((int64_t)1 << 31)
-
-/* Attack reaches 1.0 by overshooting to 10/9; decay overshoots to -1/9. */
-#define ENV_ATTACK_TARGET ((int32_t)(((int64_t)10 * Q30_ONE) / 9))
-#define ENV_DECAY_TARGET (-(Q30_ONE / 9))
-#define ENV_HOLD_TARGET Q30_ONE
 
 /* Phase increment for a frequency in Hz. The single rounding rule every
  * frequency setting in the library shares, so oscillator and body increments
@@ -94,75 +88,13 @@ int32_t kr55_one_pole_coef_us(uint32_t tau_us, uint32_t sample_rate)
     return (int32_t)coef;
 }
 
-void kr55_env_trigger(struct kr55_env *env)
-{
-    env->value = 0;
-    env->target = ENV_ATTACK_TARGET;
-    env->coef = env->attack_coef;
-    env->stage = KR55_ENV_ATTACK;
-    env->attack_to_hold = 0;
-}
-
-void kr55_env_trigger_hold(struct kr55_env *env)
-{
-    env->value = 0;
-    env->target = ENV_ATTACK_TARGET;
-    env->coef = env->attack_coef;
-    env->stage = KR55_ENV_ATTACK;
-    env->attack_to_hold = 1;
-}
-
-void kr55_env_release(struct kr55_env *env, int32_t release_coef)
-{
-    env->target = ENV_DECAY_TARGET;
-    env->coef = release_coef;
-    env->stage = KR55_ENV_RELEASE;
-    env->attack_to_hold = 0;
-}
-
-int32_t kr55_env_process(struct kr55_env *env)
-{
-    int32_t diff;
-
-    if (env->stage == KR55_ENV_IDLE) {
-        return 0;
-    }
-
-    diff = env->target - env->value;
-    env->value = kr55_sat_add_q30(env->value, kr55_mul_q30(diff, env->coef));
-
-    if (env->stage == KR55_ENV_ATTACK) {
-        if (env->value >= Q30_ONE) {
-            env->value = Q30_ONE;
-            if (env->attack_to_hold) {
-                env->target = ENV_HOLD_TARGET;
-                env->coef = 0;
-                env->stage = KR55_ENV_HOLD;
-            } else {
-                env->target = ENV_DECAY_TARGET;
-                env->coef = env->decay_coef;
-                env->stage = KR55_ENV_DECAY;
-            }
-        }
-    } else if ((env->stage == KR55_ENV_DECAY) ||
-               (env->stage == KR55_ENV_RELEASE)) {
-        if (env->value <= 0) {
-            env->value = 0;
-            env->stage = KR55_ENV_IDLE;
-            return 0;
-        }
-    }
-
-    return kr55_clamp_i32(env->value, 0, Q30_ONE);
-}
-
 /* Two-stage exponential envelope: a fast and a slow one-pole decay summed at
  * the configured amplitudes, with a short one-pole attack ramp multiplied on
  * the output.
  *
- * The rates come from the same microsecond helper as the staged envelope, so
- * a time constant is a fit parameter in microseconds rather than a
- * per-sample exp() call. Never call exp() in the audio path. */
+ * The rates come from the shared microsecond helper, so a time constant is a
+ * fit parameter in microseconds rather than a per-sample exp() call. Never
+ * call exp() in the audio path. */
 void kr55_env2_set_times(struct kr55_env2 *env,
                          uint32_t fast_us, uint32_t slow_us,
                          int32_t fast_amp_q30, int32_t slow_amp_q30,

@@ -102,9 +102,47 @@ void krypton_reset(krypton_context handle)
     kr55_init(ctx, sample_rate);
 }
 
+/* Keep in sync with the bus reads in kr55_engines.c: an engine that reads a
+ * bus without a case here gets zeroes, silently. */
+static unsigned int bus_need_for_engine(uint8_t engine)
+{
+    switch (engine) {
+    case KR55_ENGINE_SNARE:
+        return KR55_BUS_NEED_NOISE_RAW;
+    case KR55_ENGINE_CONGA:
+        return KR55_BUS_NEED_NOISE;
+    case KR55_ENGINE_CYMBAL:
+    case KR55_ENGINE_CLOSED_HAT:
+    case KR55_ENGINE_OPEN_HAT:
+    case KR55_ENGINE_RIMSHOT:
+        return KR55_BUS_NEED_RING1;
+    case KR55_ENGINE_COWBELL:
+        return KR55_BUS_NEED_RING2;
+    default:
+        return 0u;
+    }
+}
+
+/* The buses needed by the voices that are active at the start of the call.
+ * Triggers are not allowed to run concurrently with krypton_process(), so no
+ * voice can become active mid-buffer and this is an upper bound throughout. */
+static unsigned int context_bus_need(const struct kr55_context_s *ctx)
+{
+    unsigned int need = 0u;
+    unsigned int v;
+
+    for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+        if (ctx->voices[v].active != 0) {
+            need |= bus_need_for_engine(ctx->voices[v].engine);
+        }
+    }
+    return need;
+}
+
 void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+    unsigned int bus_need;
     size_t i;
     unsigned int v;
 
@@ -122,6 +160,8 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
         return;
     }
 
+    bus_need = context_bus_need(ctx);
+
     /* The engine is mono: the voices sum into one bus and the same value is
      * written to both channels. The group and master gains arrive with the
      * mixer; this is the flat sum they will replace. */
@@ -131,7 +171,7 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
         int32_t mono;
         int16_t sample;
 
-        kr55_buses_process(&ctx->buses, &bus);
+        kr55_buses_process_mask(&ctx->buses, &bus, bus_need);
 
         for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
             if (ctx->voices[v].active != 0) {
