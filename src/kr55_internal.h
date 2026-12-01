@@ -335,16 +335,18 @@ void kr55_dc_block_init(struct kr55_dc_block *dc, uint32_t cutoff_hz,
 void kr55_dc_block_reset(struct kr55_dc_block *dc);
 int32_t kr55_dc_block_process(struct kr55_dc_block *dc, int32_t sample_q31);
 
-/* The engine an instrument uses. The bass drum, snare, the two congas and the
- * cowbell are wired in this phase; the remaining voices get their engines in
- * later phases and keep KR55_ENGINE_NONE until then, so a trigger for them is
- * ignored. */
+/* The engine an instrument uses. The bass drum, snare, the two congas, the
+ * cowbell, the rimshot and the claves are wired in this phase; the remaining
+ * voices get their engines in later phases and keep KR55_ENGINE_NONE until
+ * then, so a trigger for them is ignored. */
 enum kr55_engine {
     KR55_ENGINE_NONE = 0,
     KR55_ENGINE_KICK,
     KR55_ENGINE_SNARE,
     KR55_ENGINE_CONGA,
-    KR55_ENGINE_COWBELL
+    KR55_ENGINE_COWBELL,
+    KR55_ENGINE_RIMSHOT,
+    KR55_ENGINE_CLAVES
 };
 
 /* One voice. The engines share the named fields rather than a union so the
@@ -381,6 +383,16 @@ struct kr55_voice {
 
     int32_t rattle_gain_q16; /* snare noise level, Q16 */
     int32_t trim_q16;        /* fixed per-voice level, Q16 */
+
+    /* Rimshot and claves: the fixed-pitch body runs through the symmetric
+     * soft clip at `shaper_drive_q16` and is scaled back by
+     * `shaper_scale_q16` (0.1 undoes the clip table's 10x range). The rimshot
+     * also carries an output attack ramp after the clip so the clipped body
+     * keeps its full harmonic content while the waveform still rises. */
+    int32_t shaper_drive_q16;
+    int32_t shaper_scale_q16;
+    int32_t attack_ramp;     /* Q30, 0 -> 1 */
+    int32_t attack_ramp_coef;/* Q30 */
 };
 
 struct kr55_context_s;
@@ -414,6 +426,11 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
 void kr55_engine_cowbell_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_cowbell_process(struct kr55_voice *voice,
                                     const struct kr55_bus_frame *bus);
+void kr55_engine_rimshot_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_rimshot_process(struct kr55_voice *voice,
+                                    const struct kr55_bus_frame *bus);
+void kr55_engine_claves_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_claves_process(struct kr55_voice *voice);
 
 /* One context. The shared buses and the twelve voices live here; later phases
  * add the mixer and sequencer state. */

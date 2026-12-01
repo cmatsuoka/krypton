@@ -1316,12 +1316,16 @@ static int command_instruments(const char *dir)
     const size_t snare_frames = (size_t)fs * 6u / 10u;
     const size_t conga_frames = (size_t)fs * 6u / 10u;
     const size_t cowbell_frames = (size_t)fs * 4u / 10u;
+    const size_t rimshot_frames = (size_t)fs / 10u;
+    const size_t claves_frames = (size_t)fs / 20u;
     int16_t *kick = render_voice(KRYPTON_INSTR_BASS_DRUM, kick_frames, fs);
     int16_t *snare = render_voice(KRYPTON_INSTR_SNARE, snare_frames, fs);
     int16_t *low_conga = render_voice(KRYPTON_INSTR_LOW_CONGA, conga_frames, fs);
     int16_t *high_conga = render_voice(KRYPTON_INSTR_HIGH_CONGA,
                                        conga_frames, fs);
     int16_t *cowbell = render_voice(KRYPTON_INSTR_COWBELL, cowbell_frames, fs);
+    int16_t *rimshot = render_voice(KRYPTON_INSTR_RIMSHOT, rimshot_frames, fs);
+    int16_t *claves = render_voice(KRYPTON_INSTR_CLAVES, claves_frames, fs);
     double peak;
     long t20;
     long t40;
@@ -1330,13 +1334,15 @@ static int command_instruments(const char *dir)
     double f_end;
 
     if ((kick == 0) || (snare == 0) || (low_conga == 0) || (high_conga == 0) ||
-        (cowbell == 0)) {
+        (cowbell == 0) || (rimshot == 0) || (claves == 0)) {
         printf("FAIL: could not render the implemented voices\n");
         free(kick);
         free(snare);
         free(low_conga);
         free(high_conga);
         free(cowbell);
+        free(rimshot);
+        free(claves);
         failures++;
         return 1;
     }
@@ -1534,17 +1540,100 @@ static int command_instruments(const char *dir)
         }
     }
 
+    /* Rimshot: a fixed 484 Hz body clipped into odd harmonics. */
+    voice_envelope_marks(rimshot, rimshot_frames, fs, 1u, &peak, &t20, &t40,
+                         &duration);
+    f_start = voice_pitch(rimshot, rimshot_frames, fs, 0u, 2048u, 400.0,
+                          600.0);
+    printf("rimshot  : pitch %.1f Hz, T20 %ld ms, T40 %ld ms, "
+           "duration %ld ms\n", f_start, t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the rimshot rendered silence");
+    } else {
+        ok("the rimshot produces a signal");
+    }
+    if ((f_start < 460.0) || (f_start > 510.0)) {
+        fail("the rimshot body pitch is out of range");
+    } else {
+        ok("the rimshot body sits at about 484 Hz");
+    }
+    if ((t20 < 12) || (t20 > 16) || (t40 < 18) || (t40 > 22)) {
+        fail("the rimshot envelope times are out of range");
+    } else {
+        ok("the rimshot T20/T40 match the measured one-shot");
+    }
+    if ((duration < 26) || (duration > 34)) {
+        fail("the rimshot duration is out of range");
+    } else {
+        ok("the rimshot lasts about as long as the measured one-shot");
+    }
+    {
+        size_t window = (size_t)fs * 33u / 1000u;
+        double p484 = voice_bin(rimshot, rimshot_frames, fs, window, 484.0);
+        double p1452 = voice_bin(rimshot, rimshot_frames, fs, window, 1452.0);
+        double p2420 = voice_bin(rimshot, rimshot_frames, fs, window, 2420.0);
+
+        if ((p484 <= 0.0) || (p1452 < 0.08 * p484) ||
+            (p2420 < 0.01 * p484)) {
+            fail("the rimshot does not carry the clipped odd harmonics");
+        } else {
+            ok("the rimshot clip adds the measured odd harmonics");
+        }
+    }
+
+    /* Claves: a fixed 2450 Hz body with a fast end gate. */
+    voice_envelope_marks(claves, claves_frames, fs, 1u, &peak, &t20, &t40,
+                         &duration);
+    f_start = voice_pitch(claves, claves_frames, fs, 0u, 1024u, 2200.0,
+                          2700.0);
+    printf("claves   : pitch %.1f Hz, T20 %ld ms, T40 %ld ms, "
+           "duration %ld ms\n", f_start, t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the claves rendered silence");
+    } else {
+        ok("the claves produce a signal");
+    }
+    if ((f_start < 2350.0) || (f_start > 2550.0)) {
+        fail("the claves body pitch is out of range");
+    } else {
+        ok("the claves body sits at about 2450 Hz");
+    }
+    if ((t20 < 6) || (t20 > 10) || (t40 < 8) || (t40 > 14)) {
+        fail("the claves envelope times are out of range");
+    } else {
+        ok("the claves T20/T40 match the measured one-shot");
+    }
+    if ((duration < 13) || (duration > 21)) {
+        fail("the claves duration is out of range");
+    } else {
+        ok("the claves duration matches the measured one-shot");
+    }
+    {
+        size_t window = (size_t)fs * 17u / 1000u;
+        double p2450 = voice_bin(claves, claves_frames, fs, window, 2450.0);
+        double p7350 = voice_bin(claves, claves_frames, fs, window, 7350.0);
+
+        if ((p2450 <= 0.0) || (p7350 < 0.01 * p2450) ||
+            (p7350 > 0.15 * p2450)) {
+            fail("the claves third harmonic is out of range");
+        } else {
+            ok("the claves carry the measured third harmonic");
+        }
+    }
+
     if ((write_voice_wav(dir, "kick", kick, kick_frames, fs) != 0) ||
         (write_voice_wav(dir, "snare", snare, snare_frames, fs) != 0) ||
         (write_voice_wav(dir, "low_conga", low_conga, conga_frames, fs) != 0) ||
         (write_voice_wav(dir, "high_conga", high_conga, conga_frames, fs)
          != 0) ||
-        (write_voice_wav(dir, "cowbell", cowbell, cowbell_frames, fs) != 0)) {
+        (write_voice_wav(dir, "cowbell", cowbell, cowbell_frames, fs) != 0) ||
+        (write_voice_wav(dir, "rimshot", rimshot, rimshot_frames, fs) != 0) ||
+        (write_voice_wav(dir, "claves", claves, claves_frames, fs) != 0)) {
         printf("FAIL: could not write the voice WAV files to %s\n", dir);
         failures++;
     } else {
-        printf("ok  : wrote kick, snare, low_conga, high_conga and cowbell "
-               "WAVs to %s\n", dir);
+        printf("ok  : wrote kick, snare, low_conga, high_conga, cowbell, "
+               "rimshot and claves WAVs to %s\n", dir);
     }
 
     free(kick);
@@ -1552,6 +1641,8 @@ static int command_instruments(const char *dir)
     free(low_conga);
     free(high_conga);
     free(cowbell);
+    free(rimshot);
+    free(claves);
     return failures == 0 ? 0 : 1;
 }
 

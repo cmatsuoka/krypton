@@ -4,10 +4,10 @@ This report compares the library renders with the reference one-shot set. The
 reference set is kept outside the repository; the measurements below are
 recorded here as project data, without embedding or naming the source files.
 
-At this stage the **bass drum**, **snare**, both **congas** and the **cowbell**
-are implemented. The other seven KR-55 voices and the pattern engine are not
-yet wired, so this report covers these five voices in the current build. The
-report is updated as each later phase lands.
+At this stage the **bass drum**, **snare**, both **congas**, the **cowbell**,
+the **rimshot** and the **claves** are implemented. The other five KR-55 voices
+and the pattern engine are not yet wired, so this report covers these seven
+voices in the current build. The report is updated as each later phase lands.
 
 The reference measurements and the render use the same definitions on both
 sides. Nothing is peak-normalised for the envelope or spectral distances except
@@ -58,10 +58,12 @@ where explicitly stated.
 | Bass drum | 54 / 54 (peak) | 50 / 42 | 166 / 162 | 365 / 391 | 1.58 | 0.070 |
 | Snare | 1349 / 1611 (centroid) | 76 / 75 | 126 / 129 | 210 / 211 | 2.92 | 0.302 |
 | Cowbell | 3721 / 3684 (centroid) | 82 / 81 | 150 / 137 | 202 / 215 | 3.05 | 0.082 |
+| Rimshot | 553 / 520 (centroid) | 12 / 12 | 20 / 20 | 33 / 33 | 0.87 | 0.044 |
+| Claves | 2484 / 2456 (centroid) | 8 / 8 | 10 / 11 | 17 / 16 | 0.86 | 0.004 |
 
-The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare and
-cowbell are broadband/multi-tone voices, so their centroid is the meaningful
-figure rather than a single noise peak.
+The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare,
+cowbell, rimshot and claves are broadband/multi-tone voices, so their centroid
+is the meaningful figure rather than a single noise peak.
 
 ### Snare octave bands
 
@@ -122,6 +124,34 @@ matches. The earlier narrow-pulse Ring2 fit put too much energy in the 800
 Hz–3 kHz and 8–22 kHz bands; the near-half-cycle duties suppress those even
 harmonics.
 
+### Rimshot octave bands
+
+| Band | Sample | Library |
+|---|---:|---:|
+| 0–200 Hz | 0.4 % | 0.0 % |
+| 200–800 Hz | 94.6 % | 96.7 % |
+| 800 Hz–3 kHz | 4.6 % | 3.2 % |
+| 3–8 kHz | 0.18 % | 0.04 % |
+| 8–22 kHz | 0.14 % | 0.06 % |
+
+The clipped sine keeps the fundamental dominant. The library has about 2
+points more 200–800 Hz energy and 1.4 points less 800 Hz–3 kHz from the
+harmonic balance. The Ring1 bleed restores the high-frequency tail that the
+clean clip lacks; its 3–8 kHz and air shares remain slightly low but the
+1/3-octave spectral distance is now 0.044 (down from 0.108).
+
+### Claves octave bands
+
+| Band | Sample | Library |
+|---|---:|---:|
+| 0–200 Hz | 0.0 % | 0.0 % |
+| 200–800 Hz | 0.0 % | 0.0 % |
+| 800 Hz–3 kHz | 99.7 % | 99.9 % |
+| 3–8 kHz | 0.2 % | 0.1 % |
+| 8–22 kHz | 0.1 % | 0.0 % |
+
+Both sides are essentially a 2450 Hz line plus the small third harmonic.
+
 ## Spectral analysis
 
 - **Bass drum**: both sides are dominated by the 54–60 Hz body. The library's
@@ -136,6 +166,15 @@ harmonics.
   audible end than the capture (137/215 vs 150/202 ms), because a single
   one-pole fade cannot reproduce both the reference's slower T20→T40 segment
   and its steeper final drop.
+- **Rimshot**: the 484 Hz body, the clipped 1452/2420/3388 Hz odd harmonics
+  and the low-level Ring1 high-frequency bleed are present. The spectral L1 is
+  0.044 and the centroid is close (520 vs 553 Hz). T20/T40 and the audible end
+  all match (12/20/33 ms). The remaining delta is a slightly low 3–8 kHz and
+  air share; the known ≈2.5 % flat fifth/seventh partials of the capture are
+  accepted as a recorded difference.
+- **Claves**: the 2450 Hz line and its small 7350 Hz third harmonic match
+  closely; the spectral L1 is 0.004 and the centroid differs by only 28 Hz.
+  T20/T40 are 8/11 ms against 8/10 ms and the end is 16 vs 17 ms.
 - **Snare body**: the tuned body sits at the expected 248 → 237 Hz. In the
   octave-band table the 200–800 Hz share (the body) is within two percentage
   points of the sample, and the 800 Hz–3 kHz share differs by 1.4 points.
@@ -164,6 +203,10 @@ directory is git-ignored):
   left channel and render in the right
 - `build/ab_cowbell.wav`, `build/ab_cowbell_lr.wav` — the same two layouts for
   the cowbell
+- `build/ab_rimshot.wav`, `build/ab_rimshot_lr.wav` — the same two layouts for
+  the rimshot
+- `build/ab_claves.wav`, `build/ab_claves_lr.wav` — the same two layouts for
+  the claves
 
 Both signals are peak-normalised to −1 dBFS. The render side is trimmed to its
 last nonzero sample, so the file length follows the gated tail of the current
@@ -189,9 +232,14 @@ build.
   drop steeper than a single one-pole release can match; the fitted fade is the
   closest single-stage compromise, and the T20, centroid and octave bands
   match.
-- **Not yet covered**: cymbal, closed/open hat, toms, rimshot and claves, plus
-  the mixer and the pattern engine. Their voices still return
-  `KR55_ENGINE_NONE` and are silent.
+- **Rimshot high band**: T20/T40 and the audible end now match. The remaining
+  difference is spectral: the library's 800 Hz–3 kHz share is slightly low and
+  its 3–8 kHz/air share is about 3× lower than the capture, even with the
+  Ring1 bleed. The low-frequency and harmonic balance match.
+- **Claves**: T20 and the duration match; T40 is 1 ms late and the audible end
+  1 ms early, both inside the short-voice window resolution.
+- **Not yet covered**: cymbal, closed/open hat and toms, plus the mixer and the
+  pattern engine. Their voices still return `KR55_ENGINE_NONE` and are silent.
 
 ## Reproduction
 
@@ -202,8 +250,8 @@ make check
 ```
 
 `krypton_test --instruments build` writes `build/kick.wav`,
-`build/snare.wav`, `build/low_conga.wav`, `build/high_conga.wav` and
-`build/cowbell.wav`; the A/B files in `build/` are then regenerated from those
-renders with the reference set supplied out of tree. The reference set, the
-service material and the ROM dump stay out of the committed repository, as
-required by the project notes.
+`build/snare.wav`, `build/low_conga.wav`, `build/high_conga.wav`,
+`build/cowbell.wav`, `build/rimshot.wav` and `build/claves.wav`; the A/B files
+in `build/` are then regenerated from those renders with the reference set
+supplied out of tree. The reference set, the service material and the ROM dump
+stay out of the committed repository, as required by the project notes.

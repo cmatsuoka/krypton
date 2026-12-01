@@ -18,6 +18,10 @@
  *               bleed. The high conga is the same engine tuned up ~1.7 st.
  *   Cowbell:    the shared Ring2 bus (716/3826 Hz XOR plus dry) shaped by a
  *               short two-stage envelope, then bounded by a release fade.
+ *   Rimshot:    a fixed 484 Hz sine clipped at full amplitude, mixed with a
+ *               dry feed and a low-level Ring1 bleed, with a separate attack
+ *               ramp after the clip.
+ *   Claves:     a fixed 2450 Hz sine, mildly clipped, with a fast end gate.
  *
  * All samples are Q31; envelope values and filter coefficients are Q30. All
  * products that cross formats go through 64-bit intermediates.
@@ -191,6 +195,102 @@ int32_t kr55_engine_cowbell_process(struct kr55_voice *voice,
     out = kr55_mul_q30_q31(gate, out);
 
     if (kr55_env2_idle(&voice->cowbell_env) && (voice->gate.idle != 0)) {
+        voice->active = 0;
+    }
+
+    return out;
+}
+
+/* Claves shaper: drive the body into the symmetric soft clip, then undo the
+ * table's 10x range with the voice scale. */
+static int32_t clip_shaped_body(struct kr55_voice *voice, int32_t body)
+{
+    int64_t driven = kr55_mul_q31_gain(body, voice->shaper_drive_q16);
+    int64_t shaped = kr55_softclip_q31(driven);
+
+    return kr55_sat_i64_to_i32(kr55_mul_q31_gain(shaped,
+                                                 voice->shaper_scale_q16));
+}
+
+void kr55_engine_rimshot_trigger(struct kr55_voice *voice)
+{
+    kr55_body_trigger(&voice->body);
+    kr55_env2_trigger(&voice->noise_env);
+    voice->attack_ramp = 0;
+}
+
+int32_t kr55_engine_rimshot_process(struct kr55_voice *voice,
+                                    const struct kr55_bus_frame *bus)
+{
+    uint32_t phase = voice->body.osc.phase;
+    int32_t sine = kr55_sine_sample(&voice->body.osc);
+    int32_t env = kr55_env2_process(&voice->body.env);
+    int32_t body_out;
+    int32_t bleed = 0;
+    int32_t mixed;
+    int32_t attack = voice->attack_ramp;
+    int32_t step;
+
+    int32_t shaped;
+    int32_t dry;
+    int64_t driven;
+
+    voice->body.osc.phase = (phase + voice->body.inc_end) & KR55_PHASE_MASK;
+
+    /* Clip the full-amplitude sine before the VCA, then add a dry feed so the
+     * harmonic balance keeps the measured strong fundamental. */
+    driven = kr55_mul_q31_gain(sine, voice->shaper_drive_q16);
+    shaped = kr55_sat_i64_to_i32(kr55_mul_q31_gain(kr55_softclip_q31(driven),
+                                                   voice->shaper_scale_q16));
+    dry = kr55_sat_i64_to_i32(kr55_mul_q31_gain(sine,
+                                                voice->body_gain_q16));
+    body_out = kr55_mul_q30_q31(env, kr55_sat_i64_to_i32((int64_t)shaped
+                                                         + (int64_t)dry));
+
+    /* The reference one-shot keeps a low-level Ring1 metallic bleed under the
+     * drum, which is what gives its high-frequency tail. The bleed has its
+     * own slow envelope so it outlives the clipped body. */
+    if (bus != 0) {
+        int32_t env = kr55_env2_process(&voice->noise_env);
+
+        bleed = kr55_mul_q30_q31(env, bus->ring1);
+        bleed = kr55_sat_i64_to_i32(kr55_mul_q31_gain(bleed,
+                                                      voice->rattle_gain_q16));
+    } else {
+        kr55_env2_process(&voice->noise_env);
+    }
+
+    mixed = kr55_sat_i64_to_i32((int64_t)body_out + (int64_t)bleed);
+
+    /* Post-clip attack ramp: the clipped sine keeps its harmonics while the
+     * output still starts from silence. */
+    step = kr55_mul_q30(KR55_Q30_ONE - attack, voice->attack_ramp_coef);
+    voice->attack_ramp = (step == 0) ? KR55_Q30_ONE
+                                     : kr55_sat_add_q30(attack, step);
+
+    if (kr55_body_idle(&voice->body) && kr55_env2_idle(&voice->noise_env)) {
+        voice->active = 0;
+    }
+
+    return kr55_mul_q30_q31(voice->attack_ramp, mixed);
+}
+
+void kr55_engine_claves_trigger(struct kr55_voice *voice)
+{
+    kr55_body_trigger(&voice->body);
+    kr55_end_gate_reset(&voice->gate);
+}
+
+int32_t kr55_engine_claves_process(struct kr55_voice *voice)
+{
+    int32_t body = kr55_body_process(&voice->body);
+    int32_t out = clip_shaped_body(voice, body);
+    int32_t gate = kr55_end_gate_process(&voice->gate,
+                                         kr55_env2_level(&voice->body.env));
+
+    out = kr55_mul_q30_q31(gate, out);
+
+    if (kr55_body_idle(&voice->body) && (voice->gate.idle != 0)) {
         voice->active = 0;
     }
 

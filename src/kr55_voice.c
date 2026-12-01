@@ -3,8 +3,9 @@
  *
  * The parameter table holds the KR-55's fixed synthesis constants: nothing in
  * the audio path is configurable at run time. The implemented voices are the
- * bass drum, the snare and the two congas; the remaining entries stay at
- * KR55_ENGINE_NONE until later phases, so a trigger for them is a no-op.
+ * bass drum, the snare, the two congas, the cowbell, the rimshot and the
+ * claves; the remaining entries stay at KR55_ENGINE_NONE until later phases,
+ * so a trigger for them is a no-op.
  *
  * Envelope times reach kr55_env2_set_times() in the microseconds the shared
  * layer's coefficient helper expects. That helper maps a segment time t to
@@ -59,6 +60,9 @@ struct kr55_voice_config {
 
     int32_t rattle_gain_q16;
     int32_t trim_q16;
+
+    int32_t shaper_drive_q16;
+    int32_t shaper_scale_q16;
 };
 
 /* The bass drum: a 59 -> 54 Hz body over ~25 ms with one ~48 ms decay stage
@@ -140,6 +144,41 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0u, 0u,
         Q30_PERCENT(10), 85000u,
         0, KR55_Q16_ONE
+    },
+    /* The rimshot is a fixed 484 Hz body clipped at full amplitude before its
+     * VCA, so the measured odd harmonics stay constant while the separate
+     * 3 ms output attack ramp gives the waveform its rise. The 9 ms fit
+     * stages give a ~3.6 ms effective decay (12/20 ms T20/T40, ~33 ms end).
+     * The 2.75x clip drive plus the 0.34 dry feed lands the measured 3rd
+     * (~16 %), 5th (~5 %) and 7th (~2 %) harmonics; the 0.07 scale undoes
+     * the clip table's 10x range and keeps the peak near unity. A low-level
+     * Ring1 bleed with its own 5/16 ms envelope supplies the sample's
+     * high-frequency metallic tail. */
+    [KRYPTON_INSTR_RIMSHOT] = {
+        KR55_ENGINE_RIMSHOT,
+        484u, 484u, 0u,
+        9000u, 9000u, Q30_PERCENT(90), Q30_PERCENT(10), 3000u,
+        Q16_PERCENT(34),
+        5000u, 16000u, Q30_PERCENT(50), Q30_PERCENT(50),
+        0u, 0u,
+        0, 0u,
+        Q16_PERCENT(4), KR55_Q16_ONE,
+        Q16_PERCENT(275), Q16_PERCENT(7)
+    },
+    /* The claves are a fixed 2450 Hz body with a very short decay and a mild
+     * 3x clip for the measured ~3-4 % third harmonic. The end gate closes at
+     * -20 dB and releases over ~2 ms, which is what turns the exponential
+     * into the measured 8/10 ms T20/T40 and ~17 ms end. */
+    [KRYPTON_INSTR_CLAVES] = {
+        KR55_ENGINE_CLAVES,
+        2450u, 2450u, 0u,
+        8500u, 8500u, Q30_PERCENT(90), Q30_PERCENT(10), 500u,
+        Q16_PERCENT(100),
+        0u, 0u, 0, 0,
+        0u, 0u,
+        Q30_PERCENT(10), 5000u,
+        0, KR55_Q16_ONE,
+        Q16_PERCENT(300), Q16_PERCENT(10)
     }
 };
 
@@ -169,6 +208,8 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                                                         : KR55_Q16_ONE;
     voice->trim_q16 = (config->trim_q16 != 0) ? config->trim_q16
                                               : KR55_Q16_ONE;
+    voice->shaper_drive_q16 = config->shaper_drive_q16;
+    voice->shaper_scale_q16 = config->shaper_scale_q16;
 
     if (engine == KR55_ENGINE_NONE) {
         return;
@@ -226,6 +267,25 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                            config->gate_release_us, sample_rate);
         break;
 
+    case KR55_ENGINE_RIMSHOT:
+        kr55_env2_set_times(&voice->noise_env,
+                            config->noise_fast_us, config->noise_slow_us,
+                            config->noise_fast_amp_q30,
+                            config->noise_slow_amp_q30,
+                            sample_rate);
+        kr55_env2_set_attack(&voice->noise_env, 0u, sample_rate);
+        /* The body starts at full scale so the clip sees a constant
+         * full-amplitude sine; the attack ramp is applied after the clip. */
+        kr55_env2_set_attack(&voice->body.env, 0u, sample_rate);
+        voice->attack_ramp_coef = kr55_one_pole_coef_us(config->env_attack_us,
+                                                         sample_rate);
+        break;
+
+    case KR55_ENGINE_CLAVES:
+        kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
+                           config->gate_release_us, sample_rate);
+        break;
+
     default:
         break;
     }
@@ -272,6 +332,16 @@ void kr55_voice_trigger(struct kr55_voice *voice)
         kr55_engine_cowbell_trigger(voice);
         break;
 
+    case KR55_ENGINE_RIMSHOT:
+        voice->active = 1;
+        kr55_engine_rimshot_trigger(voice);
+        break;
+
+    case KR55_ENGINE_CLAVES:
+        voice->active = 1;
+        kr55_engine_claves_trigger(voice);
+        break;
+
     default:
         break;
     }
@@ -301,6 +371,14 @@ int32_t kr55_voice_process(struct kr55_voice *voice,
 
     case KR55_ENGINE_COWBELL:
         out = kr55_engine_cowbell_process(voice, bus);
+        break;
+
+    case KR55_ENGINE_RIMSHOT:
+        out = kr55_engine_rimshot_process(voice, bus);
+        break;
+
+    case KR55_ENGINE_CLAVES:
+        out = kr55_engine_claves_process(voice);
         break;
 
     default:
