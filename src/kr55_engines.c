@@ -304,11 +304,15 @@ int32_t kr55_engine_claves_process(struct kr55_voice *voice)
 /* Metallic voices. Cymbal and both hats all read the shared Ring1 bus; only
  * their per-voice filters and VCAs differ, which is the circuit's structure.
  *
- * The cymbal is the KLM-198 sheet's single VCA chain: RING1 through the
- * ~4.8 kHz coupling (C26/R44) into the dual-PNP VCA with its two-speed
- * trigger envelope, mixed with the low-passed copy that carries the cross
- * intermodulation's difference tones. The rectifier path (|RING1| low
- * passed, DC blocked) is the VCA control feedthrough that amplitude
+ * The cymbal is the KLM-198 sheet's VCA chain: RING1 through the ting
+ * coupling into the dual-PNP VCA with its two-speed trigger envelope, mixed
+ * with the wide body copy that carries the cross intermodulation's difference
+ * tones. The body copy carries an attack-only high-pass (its crossfade weight
+ * decays after the trigger) plus a parallel air-band shelf, so the sub-3 kHz
+ * thump is removed without shaping the sustained wash and the >10 kHz band is
+ * lifted. A separate red-noise wash with its own slow envelope, added after
+ * the metallic gate, supplies the sub-6 kHz noise tail. The rectifier path
+ * (|RING1| low passed, DC blocked) is the VCA control feedthrough that amplitude
  * modulates the metallic grid by the beat content of the ring signal
  * itself; its depth is the difference between the tiny intermodulation
  * beat lines and the much stronger +/-beat sidebands in the reference
@@ -321,7 +325,12 @@ void kr55_engine_cymbal_trigger(struct kr55_voice *voice)
     kr55_env2_trigger(&voice->metal_slow);
     kr55_biquad_clear(&voice->metal_hp);
     kr55_biquad_clear(&voice->metal_tone);
+    kr55_biquad_clear(&voice->metal_body_hp);
+    kr55_biquad_clear(&voice->metal_body_air);
     kr55_biquad_clear(&voice->out_lp);
+    kr55_biquad_clear(&voice->noise_hp);
+    kr55_env2_trigger(&voice->noise_env);
+    voice->metal_body_hp_env_q30 = KR55_Q30_ONE;
     kr55_dc_block_reset(&voice->snare_dc);
     kr55_end_gate_reset(&voice->gate);
 }
@@ -340,11 +349,51 @@ int32_t kr55_engine_cymbal_process(struct kr55_voice *voice,
     int32_t gate_value;
     int32_t rect;
     int32_t rect_dc;
+    int32_t body_full;
+    int32_t body_hp;
+    int32_t hp_env;
+    int32_t wash;
+    int32_t out;
 
     ting_src = (bus != 0) ? kr55_biquad_process(&voice->metal_hp, src) : 0;
-    body = (bus != 0) ? kr55_biquad_process(&voice->metal_tone, src) : 0;
+    body_full = (bus != 0) ? kr55_biquad_process(&voice->metal_tone, src) : 0;
+    body_hp = (bus != 0)
+              ? kr55_biquad_process(&voice->metal_body_hp, body_full) : 0;
+
+    /* Apply the body high-pass only while the attack crossfade is open: the
+     * weight starts at unity and decays over `metal_body_hp_us`, so the
+     * sustained wash keeps the full mid band. */
+    hp_env = voice->metal_body_hp_env_q30;
+    body = kr55_sat_add_q31(body_full,
+        kr55_mul_q30(kr55_sat_sub_q31(body_hp, body_full), hp_env));
+    if (hp_env != 0) {
+        int32_t dec = kr55_mul_q30(hp_env,
+                                   voice->metal_body_hp_env_coef_q30);
+
+        voice->metal_body_hp_env_q30 = (dec == 0) ? 0 : hp_env - dec;
+    }
+
+    {
+        int32_t air = (bus != 0)
+                      ? kr55_biquad_process(&voice->metal_body_air, body) : 0;
+
+        body = kr55_sat_add_q31(body,
+            kr55_sat_i64_to_i32(kr55_mul_q31_gain(air,
+                voice->metal_body_air_gain_q16)));
+    }
     ting = kr55_env2_process(&voice->metal_fast);
     body_env = kr55_env2_process(&voice->metal_slow);
+
+    /* The sub-6 kHz wash is the shared red noise, shaped by its own slow
+     * envelope and added after the metallic gate so it keeps its long tail. */
+    {
+        int32_t noise = (bus != 0)
+                        ? kr55_biquad_process(&voice->noise_hp, bus->noise) : 0;
+
+        wash = kr55_mul_q30_q31(kr55_env2_process(&voice->noise_env), noise);
+        wash = kr55_sat_i64_to_i32(kr55_mul_q31_gain(wash,
+                                                     voice->wash_gain_q16));
+    }
 
     /* The VCA control bleed: |Ring1| low passed at ~3 kHz, DC blocked, and
      * applied as an AM depth on the metallic path. */
@@ -364,14 +413,18 @@ int32_t kr55_engine_cymbal_process(struct kr55_voice *voice,
     gate_value = kr55_end_gate_process(&voice->gate,
                                        kr55_env2_level(&voice->metal_slow));
 
+    out = kr55_mul_q30_q31(gate_value,
+                           kr55_sat_add_q31(ting_out, body_out));
+    out = kr55_sat_add_q31(out, wash);
+
     if (kr55_env2_idle(&voice->metal_fast)
         && kr55_env2_idle(&voice->metal_slow)
+        && kr55_env2_idle(&voice->noise_env)
         && (voice->gate.idle != 0)) {
         voice->active = 0;
     }
 
-    return kr55_mul_q30_q31(gate_value,
-                            kr55_sat_add_q31(ting_out, body_out));
+    return out;
 }
 
 void kr55_engine_closed_hat_trigger(struct kr55_voice *voice)

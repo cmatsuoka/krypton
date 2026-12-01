@@ -60,7 +60,7 @@ where explicitly stated.
 | Cowbell | 3721 / 3684 (centroid) | 82 / 81 | 150 / 137 | 202 / 215 | 3.05 | 0.082 |
 | Rimshot | 553 / 520 (centroid) | 12 / 12 | 20 / 20 | 33 / 33 | 0.87 | 0.044 |
 | Claves | 2484 / 2456 (centroid) | 8 / 8 | 10 / 11 | 17 / 16 | 0.86 | 0.004 |
-| Cymbal | — | 156 / 161 | 457 / 508 | 1056 / 963 | 3.65 | 0.301 |
+| Cymbal | — | 156 / 152 | 457 / 501 | 1056 / 1137 | 3.64 | 0.186 |
 | Closed hat | — | 62 / 61 | 94 / 85 | 106 / 99 | 1.27 | 0.278 |
 | Open hat | — | 225 / 239 | 275 / 277 | 303 / 321 | 1.19 | 0.297 |
 
@@ -183,16 +183,16 @@ Both sides are essentially a 2450 Hz line plus the small third harmonic.
 - **Claves**: the 2450 Hz line and its small 7350 Hz third harmonic match
   closely; the spectral L1 is 0.004 and the centroid differs by only 28 Hz.
   T20/T40 are 8/11 ms against 8/10 ms and the end is 16 vs 17 ms.
-- **Cymbal**: the Ring1 grid (8164/8320/8685/9576/11834/14659 Hz) is intact,
-  and the cross-pair sums (16480/20520 Hz) are within about 1 dB after the
-  junction-capacitance weighting. The 1/3-octave L1 is 0.301: the capture
-  concentrates energy on the narrow lines while the render spreads it within
-  each octave. Over the reference window the octave bands are
-  0.0/0.1/0.2/5.3/94.2 % against 0.0/0.0/0.1/4.3/95.5 %, so the 3–8 kHz share
-  is about one point high and the air band one point low. T20/T40/end are
-  161/508/963 ms against 156/457/1056 ms. The sub-5 kHz floor is gone and the
-  ~6.5 kHz gap is filled; the 2–16 kHz flatness (~0.04) is still below the
-  capture's (~0.09), so the wash is slightly light.
+- **Cymbal**: the Ring1 grid (8164/8320/8685/9576/11834/14659 Hz) and the
+  17485 Hz sum are intact. The 1/3-octave L1 is 0.186. Over the reference
+  window the octave bands are 0.0/0.0/0.1/1.6/98.3 % against
+  0.0/0.0/0.1/4.3/95.6 %, so the 3–8 kHz share is lower and the air band higher
+  after the >10 kHz wash was raised. T20/T40/end are 152/501/1137 ms against
+  156/457/1056 ms. The attack-only 1.5 kHz body high-pass removes the sub-3 kHz
+  thump without thinning the sustain, and the 2.5–6 kHz red-noise wash matches
+  the capture's low-frequency noise density (200–800 Hz RMS 0.00129 vs 0.00119;
+  800 Hz–2 kHz 0.00171 vs 0.00161). The audible end is about 80 ms longer
+  because the noise tail outlasts the metallic VCA.
 - **Closed hat**: the band-passed Ring1 keeps the grid and the high flatness
   close to the capture. Octave bands are 0.0/0.0/0.1/5.5/94.4 % against
   0.0/0.0/0.1/5.2/94.7 %. T20/T40/end are 61/85/99 ms against 62/94/106 ms;
@@ -277,24 +277,16 @@ Both sides are essentially a 2450 Hz line plus the small third harmonic.
   family). The same sheet routes the board's noise generator through VR10 into
   the 4070 network; the model feeds it to the summing node band-limited above
   ~6 kHz, so the floor sits on the metallic band and not below 5 kHz. This
-  filled the ~6.5 kHz gap and the open hat's broadband floor. The cymbal voice
-  was also returned to the sheet's filters: the body path is a wide 16 kHz
-  low-pass (not 6.8 kHz) and there is no output high-pass, so the low sum
-  products and the air-band noise are kept. Its first-0.5 s octave-band shares
-  are 0.2/0.4/1.0/7.3/91.2 % against the capture's 0.2/0.1/0.5/5.2/94.0 %, and
-  the sub-5 kHz floor is gone. The open-hat spectrum shows the same dense
-  texture as the capture.
-- **Remaining metallic deltas**: the cymbal's 3–8 kHz share runs about 2 points
-  high and its 8–22 kHz share about 3 points low; the band-limited wash still
-  adds a little mid. With the noise feed confined above ~6 kHz the render's
-  2–16 kHz flatness (about 0.04) is now below the capture's, so the wash is a
-  little light even though the excess below 5 kHz is gone. The cymbal's
-  1/3-octave L1 is 0.301 even though the octave bands are close: the
-  capture concentrates its energy on the narrow grid lines while the render's
-  circuit noise spreads it within each octave, which the L1 penalizes. The
-  junction-capacitance weighting brings the 14–21 kHz sum family
-  (`f0+f1` = 16480 Hz, `f0+f4` = 20520 Hz) to within about 1 dB of the
-  capture.
+  filled the ~6.5 kHz gap and the open hat's broadband floor. The cymbal keeps
+  the wide body path and now adds the 2.5 kHz-high-passed red-noise wash; its
+  current measurements are in the cymbal bullet below. The open-hat spectrum
+  shows the same dense texture as the capture.
+- **Remaining metallic deltas**: the cymbal's 3–8 kHz share is now about 2.5
+  points low and its 8–22 kHz share about 3 points high because the >10 kHz
+  wash was deliberately raised; the sub-6 kHz noise density is close to the
+  capture. The 1/3-octave L1 is 0.186. The junction-capacitance weighting
+  brings the 14–21 kHz sum family (`f0+f1` = 16480 Hz, `f0+f4` = 20520 Hz) to
+  within about 1 dB of the capture.
 - **Not yet covered**: the two toms, plus the mixer and the pattern engine.
   Their voices still return `KR55_ENGINE_NONE` and are silent.
 

@@ -387,7 +387,7 @@ struct kr55_voice {
 
     /* Metallic voices (cymbal and both hats): the shared Ring1 bus through a
      * per-voice tone filter and VCA. The cymbal uses two independent VCAs (a
-     * fast "ting" and a slow filtered body) and a final high-pass; the hats
+     * fast "ting" and a slow, band-shaped body with an air shelf); the hats
      * use one two-stage envelope and a band-pass. The open hat is held open by
      * a flip-flop: a later closed-hat trigger starts a short release on
      * `cut_gain_q30`. */
@@ -395,7 +395,13 @@ struct kr55_voice {
     struct kr55_env2 metal_slow;
     struct kr55_biquad metal_tone;
     struct kr55_biquad metal_hp;
+    struct kr55_biquad metal_body_hp;
+    struct kr55_biquad metal_body_air;
+    int32_t metal_body_hp_env_q30;
+    int32_t metal_body_hp_env_coef_q30;
     int32_t metal_slow_gain_q16;
+    int32_t metal_body_air_gain_q16;
+    int32_t wash_gain_q16;
     int32_t cut_gain_q30;
     int32_t cut_coef_q30;
     uint8_t cutting;
