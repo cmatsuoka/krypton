@@ -1283,7 +1283,7 @@ static int write_voice_wav(const char *dir, const char *name,
     return wav_write_stereo16(path, buf, frames, fs);
 }
 
-/* Render and check the two implemented voices. The checks are the Phase 4
+/* Render and check the implemented voices. The checks are the Phase 4
  * direct-call ones: a one-shot WAV per voice, the start/end pitch, and the
  * 2 ms-envelope T20/T40 and duration. */
 static int command_instruments(const char *dir)
@@ -1291,8 +1291,12 @@ static int command_instruments(const char *dir)
     const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
     const size_t kick_frames = (size_t)fs * 3u / 2u;
     const size_t snare_frames = (size_t)fs * 6u / 10u;
+    const size_t conga_frames = (size_t)fs * 6u / 10u;
     int16_t *kick = render_voice(KRYPTON_INSTR_BASS_DRUM, kick_frames, fs);
     int16_t *snare = render_voice(KRYPTON_INSTR_SNARE, snare_frames, fs);
+    int16_t *low_conga = render_voice(KRYPTON_INSTR_LOW_CONGA, conga_frames, fs);
+    int16_t *high_conga = render_voice(KRYPTON_INSTR_HIGH_CONGA,
+                                       conga_frames, fs);
     double peak;
     long t20;
     long t40;
@@ -1300,10 +1304,12 @@ static int command_instruments(const char *dir)
     double f_start;
     double f_end;
 
-    if ((kick == 0) || (snare == 0)) {
+    if ((kick == 0) || (snare == 0) || (low_conga == 0) || (high_conga == 0)) {
         printf("FAIL: could not render the implemented voices\n");
         free(kick);
         free(snare);
+        free(low_conga);
+        free(high_conga);
         failures++;
         return 1;
     }
@@ -1392,16 +1398,86 @@ static int command_instruments(const char *dir)
         }
     }
 
+    /* Low conga. */
+    voice_envelope_marks(low_conga, conga_frames, fs, 2u, &peak, &t20, &t40,
+                         &duration);
+    f_start = voice_pitch(low_conga, conga_frames, fs, 0u, 2048u, 150.0,
+                          250.0);
+    f_end = voice_pitch(low_conga, conga_frames, fs, fs / 5u, 4096u, 150.0,
+                        250.0);
+    printf("low conga: pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
+           "duration %ld ms\n", f_start, f_end, t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the low conga rendered silence");
+    } else {
+        ok("the low conga produces a signal");
+    }
+    if ((f_start < 178.0) || (f_start > 210.0) || (f_end < 168.0) ||
+        (f_end > 200.0)) {
+        fail("the low conga pitch sweep is out of range");
+    } else {
+        ok("the low conga sweeps from about 194 Hz down to 183 Hz");
+    }
+    /* The sound-synthesis plan's conga targets (T20 106 ms, T40 226 ms,
+     * duration 333 ms) with the +/-15 % plan tolerance. */
+    if ((t20 < 90) || (t20 > 122) || (t40 < 192) || (t40 > 260)) {
+        fail("the low conga envelope times are out of range");
+    } else {
+        ok("the low conga T20/T40 match the measured one-shot");
+    }
+    if ((duration < 283) || (duration > 383)) {
+        fail("the low conga duration is out of range");
+    } else {
+        ok("the low conga lasts about as long as the measured one-shot");
+    }
+
+    /* High conga: the same engine tuned up about 1.7 semitones. */
+    voice_envelope_marks(high_conga, conga_frames, fs, 2u, &peak, &t20, &t40,
+                         &duration);
+    f_start = voice_pitch(high_conga, conga_frames, fs, 0u, 2048u, 170.0,
+                          290.0);
+    f_end = voice_pitch(high_conga, conga_frames, fs, fs / 5u, 4096u, 170.0,
+                        290.0);
+    printf("high conga: pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
+           "duration %ld ms\n", f_start, f_end, t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the high conga rendered silence");
+    } else {
+        ok("the high conga produces a signal");
+    }
+    if ((f_start < 196.0) || (f_start > 230.0) || (f_end < 185.0) ||
+        (f_end > 220.0)) {
+        fail("the high conga pitch sweep is out of range");
+    } else {
+        ok("the high conga sits about 1.7 semitones above the low conga");
+    }
+    if ((t20 < 90) || (t20 > 122) || (t40 < 192) || (t40 > 260)) {
+        fail("the high conga envelope times are out of range");
+    } else {
+        ok("the high conga T20/T40 follow the shared engine");
+    }
+    if ((duration < 283) || (duration > 383)) {
+        fail("the high conga duration is out of range");
+    } else {
+        ok("the high conga duration follows the shared engine");
+    }
+
     if ((write_voice_wav(dir, "kick", kick, kick_frames, fs) != 0) ||
-        (write_voice_wav(dir, "snare", snare, snare_frames, fs) != 0)) {
+        (write_voice_wav(dir, "snare", snare, snare_frames, fs) != 0) ||
+        (write_voice_wav(dir, "low_conga", low_conga, conga_frames, fs) != 0) ||
+        (write_voice_wav(dir, "high_conga", high_conga, conga_frames, fs)
+         != 0)) {
         printf("FAIL: could not write the voice WAV files to %s\n", dir);
         failures++;
     } else {
-        printf("ok  : wrote %s/kick.wav and %s/snare.wav\n", dir, dir);
+        printf("ok  : wrote kick, snare, low_conga and high_conga WAVs to "
+               "%s\n", dir);
     }
 
     free(kick);
     free(snare);
+    free(low_conga);
+    free(high_conga);
     return failures == 0 ? 0 : 1;
 }
 
@@ -1466,7 +1542,7 @@ static void usage(const char *program)
            "  --env              verify the two-stage envelope against its model\n"
            "  --gate             verify the end gate opens, closes and idles\n"
            "  --body             verify the swept body model and the resonator\n"
-           "  --instruments [dir] render and check the bass drum and snare\n"
+           "  --instruments [dir] render and check the bass drum, snare and congas\n"
            "                     (default dir: build)\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"

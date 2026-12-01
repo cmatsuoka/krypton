@@ -5,9 +5,9 @@
  * bounded buffer clear. The internal symbols use the kr55_ prefix; the
  * host-visible entry points use krypton_.
  *
- * The shared Ring1/Ring2/noise buses and the bass-drum and snare voices are
- * part of the context now; the remaining voices and the sequencer arrive in
- * later phases. krypton_process() already has its final signature and sums
+ * The shared Ring1/Ring2/noise buses and the bass-drum, snare and conga voices
+ * are part of the context now; the remaining voices and the sequencer arrive
+ * in later phases. krypton_process() already has its final signature and sums
  * the active voices into both output channels.
  */
 

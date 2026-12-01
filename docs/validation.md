@@ -4,10 +4,10 @@ This report compares the library renders with the reference one-shot set. The
 reference set is kept outside the repository; the measurements below are
 recorded here as project data, without embedding or naming the source files.
 
-At this stage only the **bass drum** and **snare** voices are implemented. The
-other ten KR-55 voices and the pattern engine are not yet wired, so this report
-covers the two body/noise voices in the current build. The report is updated as
-each later phase lands.
+At this stage the **bass drum**, **snare** and both **congas** are implemented.
+The other eight KR-55 voices and the pattern engine are not yet wired, so this
+report covers these four body/noise voices in the current build. The report is
+updated as each later phase lands.
 
 The reference measurements and the render use the same definitions on both
 sides. Nothing is peak-normalised for the envelope or spectral distances except
@@ -89,6 +89,22 @@ the same sign and is within about 1.7 dB per 5 ms window. After roughly
 gate returns the voice to a symmetric tail and silence. That late pedestal is
 treated as a capture artifact rather than instrument content (see below).
 
+### Congas
+
+The two congas were added after the first report pass. Measured with the same
+2 ms harness envelope, the low conga sweeps 190.5 → 183 Hz (reference 192 → 183
+Hz) with T20/T40 99/205 ms and a 373 ms audible end, against the sound model's
+106/226 ms and 333 ms targets; the high conga sweeps 209.5 → 201 Hz with
+107/209 ms and 371 ms. Both are inside the plan's ±15 % conga tolerance. The
+conga's low-passed noise attack keeps the high band negligible, matching the
+sample; a separate spectral-distance row is not recorded yet.
+
+The high conga's tuning is **not yet empirically validated**: the local
+reference set contains only one conga one-shot, which is the low conga (194 →
+183 Hz). The high conga is implemented from the sound model's `f × 1.10`
+(about +1.7 semitones) and will be checked against a reference sample once one
+is available.
+
 ## Spectral analysis
 
 - **Bass drum**: both sides are dominated by the 54–60 Hz body. The library's
@@ -142,9 +158,9 @@ build.
 - **Spectral distance**: the snare's 1/3-octave L1 is 0.302. Most of it comes
   from the low-band pedestal and the narrow body line rather than from a wrong
   noise colour; the octave-band table and the 3–8 kHz share are close.
-- **Not yet covered**: cymbal, closed/open hat, congas, toms, rimshot, claves
-  and cowbell, plus the mixer and the pattern engine. Their voices still
-  return `KR55_ENGINE_NONE` and are silent.
+- **Not yet covered**: cymbal, closed/open hat, toms, rimshot, claves and
+  cowbell, plus the mixer and the pattern engine. Their voices still return
+  `KR55_ENGINE_NONE` and are silent.
 
 ## Reproduction
 
@@ -154,8 +170,9 @@ The current checks run with:
 make check
 ```
 
-`krypton_test --instruments build` writes `build/kick.wav` and
-`build/snare.wav`; the A/B files in `build/` are then regenerated from those
-renders with the reference set supplied out of tree. The reference set, the
+`krypton_test --instruments build` writes `build/kick.wav`,
+`build/snare.wav`, `build/low_conga.wav` and `build/high_conga.wav`; the A/B
+files in `build/` are then regenerated from those renders with the reference
+set supplied out of tree. The reference set, the
 service material and the ROM dump stay out of the committed repository, as
 required by the project notes.

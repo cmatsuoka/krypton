@@ -335,13 +335,14 @@ void kr55_dc_block_init(struct kr55_dc_block *dc, uint32_t cutoff_hz,
 void kr55_dc_block_reset(struct kr55_dc_block *dc);
 int32_t kr55_dc_block_process(struct kr55_dc_block *dc, int32_t sample_q31);
 
-/* The engine an instrument uses. Only the bass drum and the snare are wired
- * in this phase; the remaining voices get their engines in later phases and
- * keep KR55_ENGINE_NONE until then, so a trigger for them is ignored. */
+/* The engine an instrument uses. The bass drum, snare and the two congas are
+ * wired in this phase; the remaining voices get their engines in later phases
+ * and keep KR55_ENGINE_NONE until then, so a trigger for them is ignored. */
 enum kr55_engine {
     KR55_ENGINE_NONE = 0,
     KR55_ENGINE_KICK,
-    KR55_ENGINE_SNARE
+    KR55_ENGINE_SNARE,
+    KR55_ENGINE_CONGA
 };
 
 /* One voice. The engines share the named fields rather than a union so the
@@ -357,12 +358,14 @@ struct kr55_voice {
     struct kr55_body body;
     int32_t body_gain_q16;  /* body level before the shaper, Q16 */
 
-    /* Snare rattle: the shared white-noise bus, its high-pass shaping and the
-     * independent two-stage rattle envelope. */
+    /* Snare rattle / conga attack: the shared noise bus, its per-voice
+     * shaping and the independent two-stage noise envelope. */
     struct kr55_env2 noise_env;
     struct kr55_biquad noise_hp;
 
-    /* Snare asymmetric saturator bias removal, output roll-off and end fade. */
+    /* Snare asymmetric saturator bias removal, output roll-off and end fade.
+     * The conga reuses noise_env/out_lp/rattle_gain for its low-passed noise
+     * attack, so the snare-only fields stay idle for the other engine. */
     struct kr55_dc_block snare_dc;
     struct kr55_biquad out_lp;
     struct kr55_end_gate gate;
@@ -398,6 +401,9 @@ void kr55_engine_kick_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_kick_process(struct kr55_voice *voice);
 void kr55_engine_snare_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_snare_process(struct kr55_voice *voice,
+                                  const struct kr55_bus_frame *bus);
+void kr55_engine_conga_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_conga_process(struct kr55_voice *voice,
                                   const struct kr55_bus_frame *bus);
 
 /* One context. The shared buses and the twelve voices live here; later phases

@@ -3,8 +3,8 @@
  *
  * Each engine is a small state machine that consumes its fixed constants from
  * the table in kr55_voice.c, so nothing here is configurable at run time. This
- * phase implements the bass drum and the snare drum, the two body voices that
- * carry a pitched resonator and the most involved noise path:
+ * phase implements the bass drum, the snare drum and the two congas: the body
+ * voices that carry a pitched resonator, plus the snare's noise path:
  *
  *   Bass drum:  sin(59 -> 54 Hz) * env(48 ms), asymmetric saturator, then a
  *               ~20 Hz DC blocker that removes the saturator's offset.
@@ -13,6 +13,9 @@
  *               goes through a soft asymmetric saturator (the knee shape and
  *               the strong measured even partial), a ~20 Hz DC blocker, an
  *               ~11 kHz output roll-off and the end gate that bounds the tail.
+ *   Conga:      sin(194 -> 183 Hz) * env over a 60 ms pitch sweep, plus a
+ *               short low-passed noise attack that also carries the trigger
+ *               bleed. The high conga is the same engine tuned up ~1.7 st.
  *
  * All samples are Q31; envelope values and filter coefficients are Q30. All
  * products that cross formats go through 64-bit intermediates.
@@ -124,4 +127,42 @@ int32_t kr55_engine_snare_process(struct kr55_voice *voice,
     }
 
     return kr55_mul_q30_q31(gate, filtered);
+}
+
+void kr55_engine_conga_trigger(struct kr55_voice *voice)
+{
+    kr55_body_trigger(&voice->body);
+    kr55_env2_trigger(&voice->noise_env);
+
+    /* The attack filter is cleared so a retrigger cannot leak the previous
+     * hit's noise state into the new strike. */
+    kr55_biquad_clear(&voice->out_lp);
+}
+
+int32_t kr55_engine_conga_process(struct kr55_voice *voice,
+                                  const struct kr55_bus_frame *bus)
+{
+    int32_t body = kr55_body_process(&voice->body);
+    int32_t noise = 0;
+    int32_t noise_env;
+    int32_t attack;
+    int64_t mixed;
+
+    if (bus != 0) {
+        noise = kr55_biquad_process(&voice->out_lp, bus->noise);
+    }
+    noise_env = kr55_env2_process(&voice->noise_env);
+
+    attack = kr55_mul_q30_q31(noise_env, noise);
+    attack = kr55_sat_i64_to_i32(kr55_mul_q31_gain(attack,
+                                                  voice->rattle_gain_q16));
+
+    mixed = kr55_mul_q31_gain(body, voice->body_gain_q16)
+          + (int64_t)attack;
+
+    if (kr55_body_idle(&voice->body) && kr55_env2_idle(&voice->noise_env)) {
+        voice->active = 0;
+    }
+
+    return kr55_sat_i64_to_i32(mixed);
 }
