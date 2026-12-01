@@ -58,6 +58,20 @@ typedef enum {
     KRYPTON_INSTR_COUNT = 12
 } krypton_instr;
 
+/* The six panel volume groups. The front panel has one fader per group, not
+ * one per voice: the two hi-hats share the Hi-hat fader, the congas and toms
+ * share the Tom-tom/conga fader, and the rimshot, claves and cowbell share the
+ * last fader. Gains are Q16 linear multipliers: 1.0 is exactly 65536. */
+typedef enum {
+    KRYPTON_VOLUME_GROUP_BASS_DRUM = 0,
+    KRYPTON_VOLUME_GROUP_SNARE,
+    KRYPTON_VOLUME_GROUP_CYMBAL,
+    KRYPTON_VOLUME_GROUP_HI_HAT,
+    KRYPTON_VOLUME_GROUP_TOM_CONGA,
+    KRYPTON_VOLUME_GROUP_RIMSHOT_COWBELL_CLAVES,
+    KRYPTON_VOLUME_GROUP_COUNT = 6
+} krypton_volume_group;
+
 /* Allocate and initialize a context. A sample_rate of 0 selects
  * KRYPTON_DEFAULT_SAMPLE_RATE. Returns NULL when the context cannot be
  * allocated. The returned handle must be released with
@@ -86,6 +100,18 @@ void krypton_process(krypton_context ctx, int16_t *stereo_out, size_t frames);
  * voices key off the leading edge, so `velocity` is accepted and discarded.
  * Triggering a voice that is not implemented yet is ignored. */
 void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity);
+
+/* Set the master volume, applied to the summed group mix. The argument is a
+ * Q16 linear gain in the range 0..4 (0..262144); 1.0 is the default. Zero is
+ * silence. Values outside the range are clamped. The master is not a
+ * waveshaper: the mix saturates once at the Q31 -> Q15 output conversion. */
+void krypton_set_master_volume(krypton_context ctx, int32_t volume_q16);
+
+/* Set one panel group volume. The argument is a Q16 linear gain in the range
+ * 0..4 (0..262144); 1.0 is the default. Zero silences every voice in the
+ * group. An invalid group is ignored. */
+void krypton_set_group_volume(krypton_context ctx, krypton_volume_group group,
+                              int32_t volume_q16);
 
 #ifdef __cplusplus
 }

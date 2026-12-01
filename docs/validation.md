@@ -287,8 +287,12 @@ Both sides are essentially a 2450 Hz line plus the small third harmonic.
   capture. The 1/3-octave L1 is 0.186. The junction-capacitance weighting
   brings the 14–21 kHz sum family (`f0+f1` = 16480 Hz, `f0+f4` = 20520 Hz) to
   within about 1 dB of the capture.
-- **Not yet covered**: the two toms, plus the mixer and the pattern engine.
-  Their voices still return `KR55_ENGINE_NONE` and are silent.
+- **Mixer**: `krypton_test --mixer` checks that each panel group fader
+  controls only its own voices, that the master is monotonic and linear, that
+  a loud multi-voice render saturates without wrapping, and that the mono mix
+  is duplicated to both output channels.
+- **Not yet covered**: the two toms and the pattern engine. Their voices still
+  return `KR55_ENGINE_NONE` and are silent.
 
 ## Reproduction
 

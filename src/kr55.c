@@ -5,10 +5,11 @@
  * bounded buffer clear. The internal symbols use the kr55_ prefix; the
  * host-visible entry points use krypton_.
  *
- * The shared Ring1/Ring2/noise buses and all voices except the two toms are
- * part of the context now; the toms and the sequencer arrive in later phases.
- * krypton_process() already has its final signature and sums the active voices
- * into both output channels.
+ * The shared Ring1/Ring2/noise buses, all voices except the two toms and the
+ * six-group panel mixer are part of the context now; the toms and the
+ * sequencer arrive in later phases. krypton_process() sums the active voices
+ * into six group buses, applies the panel and master gains, and writes the
+ * mono result to both output channels.
  */
 
 #include <stdlib.h>
@@ -52,6 +53,7 @@ void kr55_init(struct kr55_context_s *ctx, uint32_t sample_rate)
     ctx->sample_rate = sample_rate;
     kr55_buses_init(&ctx->buses, sample_rate);
     kr55_voice_init_all(ctx);
+    kr55_mixer_init(&ctx->mixer);
 }
 
 krypton_context krypton_create_context(uint32_t sample_rate)
@@ -163,12 +165,12 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
 
     bus_need = context_bus_need(ctx);
 
-    /* The engine is mono: the voices sum into one bus and the same value is
-     * written to both channels. The group and master gains arrive with the
-     * mixer; this is the flat sum they will replace. */
+    /* The engine is mono: the voices sum into six group buses, the panel
+     * gains scale each group, and the same master-scaled sample is written to
+     * both channels. */
     for (i = 0u; i < frames; i++) {
         struct kr55_bus_frame bus;
-        int64_t mix = 0;
+        int64_t group_sum[KRYPTON_VOLUME_GROUP_COUNT] = { 0 };
         int32_t mono;
         int16_t sample;
 
@@ -176,11 +178,15 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
 
         for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
             if (ctx->voices[v].active != 0) {
-                mix += (int64_t)kr55_voice_process(&ctx->voices[v], &bus);
+                unsigned int group = kr55_mixer_group_for_instr(
+                    (krypton_instr)ctx->voices[v].instr);
+
+                group_sum[group] +=
+                    (int64_t)kr55_voice_process(&ctx->voices[v], &bus);
             }
         }
 
-        mono = kr55_sat_i64_to_i32(mix);
+        mono = kr55_mixer_process(&ctx->mixer, group_sum);
         sample = (int16_t)kr55_q31_to_q15(mono);
         stereo_out[i * 2u] = sample;
         stereo_out[i * 2u + 1u] = sample;
@@ -210,4 +216,25 @@ void krypton_trigger(krypton_context handle, krypton_instr instr,
     if (instr == KRYPTON_INSTR_CLOSED_HAT) {
         kr55_voice_cut_open_hat(&ctx->voices[KRYPTON_INSTR_OPEN_HAT]);
     }
+}
+
+void krypton_set_master_volume(krypton_context handle, int32_t volume_q16)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_mixer_set_master(&ctx->mixer, volume_q16);
+}
+
+void krypton_set_group_volume(krypton_context handle, krypton_volume_group group,
+                              int32_t volume_q16)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_mixer_set_group(&ctx->mixer, group, volume_q16);
 }

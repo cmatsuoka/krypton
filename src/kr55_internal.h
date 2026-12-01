@@ -490,12 +490,36 @@ int32_t kr55_engine_open_hat_process(struct kr55_voice *voice,
  * hardware's flip-flop. A no-op unless `voice` is an active open hat. */
 void kr55_voice_cut_open_hat(struct kr55_voice *voice);
 
-/* One context. The shared buses and the twelve voices live here; later phases
- * add the mixer and sequencer state. */
+/* Panel mixer state. The hardware exposes six group faders and one master
+ * Volume control, not one fader per voice. All gains are Q16 linear
+ * multipliers in 0..4; unity is the default. The per-voice synthesis trims
+ * stay in struct kr55_voice and are not panel controls. */
+struct kr55_mixer {
+    int32_t master_q16;
+    int32_t group_q16[KRYPTON_VOLUME_GROUP_COUNT];
+};
+
+void kr55_mixer_init(struct kr55_mixer *mixer);
+void kr55_mixer_set_master(struct kr55_mixer *mixer, int32_t volume_q16);
+void kr55_mixer_set_group(struct kr55_mixer *mixer, krypton_volume_group group,
+                          int32_t volume_q16);
+
+/* The panel group that carries an instrument. */
+unsigned int kr55_mixer_group_for_instr(krypton_instr instr);
+
+/* Apply the six group gains and the master gain to the per-group sums and
+ * return the mono Q31 output, saturated once at the end. The sums may be
+ * wider than Q31 because several voices can share a group. */
+int32_t kr55_mixer_process(const struct kr55_mixer *mixer,
+                           const int64_t group_sum[KRYPTON_VOLUME_GROUP_COUNT]);
+
+/* One context. The shared buses, the twelve voices and the panel mixer live
+ * here; later phases add the sequencer state. */
 struct kr55_context_s {
     uint32_t sample_rate;
     struct kr55_buses buses;
     struct kr55_voice voices[KRYPTON_INSTR_COUNT];
+    struct kr55_mixer mixer;
 };
 
 /* Internal context init, shared by create and reset. `sample_rate` may be 0. */

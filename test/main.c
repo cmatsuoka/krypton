@@ -14,6 +14,8 @@
  *   --noise             confirm the red-noise 3-8 kHz band is not starved
  *   --shaper            verify the soft clip, the kick saturator and the kick
  *                       DC blocker
+ *   --mixer             verify the six group gains, the master volume, output
+ *                       saturation and mono delivery
  *   --silence [path]    render silence, check it, and write a WAV file
  *
  * Exit status is 0 when every check passed, 1 otherwise.
@@ -1827,6 +1829,305 @@ static int command_instruments(const char *dir)
     return failures == 0 ? 0 : 1;
 }
 
+/* Render one voice with an optional group-gain override. `group` < 0 keeps
+ * every group at its default. */
+static int16_t *render_voice_gains(krypton_instr instr, size_t frames,
+                                   uint32_t fs, int32_t master_q16,
+                                   int group, int32_t group_q16)
+{
+    krypton_context ctx = krypton_create_context(fs);
+    int16_t *buf;
+
+    if (ctx == 0) {
+        return 0;
+    }
+    buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    if (buf == 0) {
+        krypton_destroy_context(ctx);
+        return 0;
+    }
+
+    krypton_set_master_volume(ctx, master_q16);
+    if (group >= 0) {
+        krypton_set_group_volume(ctx, (krypton_volume_group)group, group_q16);
+    }
+    krypton_trigger(ctx, instr, 127u);
+    krypton_process(ctx, buf, frames);
+    krypton_destroy_context(ctx);
+    return buf;
+}
+
+/* Render one voice with every group except `keep_group` muted. */
+static int16_t *render_voice_others_muted(krypton_instr instr, size_t frames,
+                                          uint32_t fs, int keep_group)
+{
+    krypton_context ctx = krypton_create_context(fs);
+    int16_t *buf;
+    unsigned int group;
+
+    if (ctx == 0) {
+        return 0;
+    }
+    buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    if (buf == 0) {
+        krypton_destroy_context(ctx);
+        return 0;
+    }
+
+    for (group = 0u; group < (unsigned int)KRYPTON_VOLUME_GROUP_COUNT;
+         group++) {
+        krypton_set_group_volume(ctx, (krypton_volume_group)group,
+                                 ((int)group == keep_group) ? KR55_Q16_ONE
+                                                            : 0);
+    }
+    krypton_trigger(ctx, instr, 127u);
+    krypton_process(ctx, buf, frames);
+    krypton_destroy_context(ctx);
+    return buf;
+}
+
+/* Render every voice at the given master and group gain. */
+static int16_t *render_all_gains(size_t frames, uint32_t fs,
+                                 int32_t master_q16, int32_t group_q16)
+{
+    krypton_context ctx = krypton_create_context(fs);
+    int16_t *buf;
+    unsigned int v;
+
+    if (ctx == 0) {
+        return 0;
+    }
+    buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    if (buf == 0) {
+        krypton_destroy_context(ctx);
+        return 0;
+    }
+
+    krypton_set_master_volume(ctx, master_q16);
+    for (v = 0u; v < (unsigned int)KRYPTON_VOLUME_GROUP_COUNT; v++) {
+        krypton_set_group_volume(ctx, (krypton_volume_group)v, group_q16);
+    }
+    for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+        krypton_trigger(ctx, (krypton_instr)v, 127u);
+    }
+    krypton_process(ctx, buf, frames);
+    krypton_destroy_context(ctx);
+    return buf;
+}
+
+static int buffer_is_silent(const int16_t *buf, size_t frames)
+{
+    size_t i;
+
+    for (i = 0u; i < frames * 2u; i++) {
+        if (buf[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int buffer_is_mono(const int16_t *buf, size_t frames)
+{
+    size_t i;
+
+    for (i = 0u; i < frames; i++) {
+        if (buf[i * 2u] != buf[i * 2u + 1u]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int command_mixer(void)
+{
+    static const struct {
+        krypton_instr instr;
+        krypton_volume_group group;
+        const char *name;
+    } cases[] = {
+        { KRYPTON_INSTR_BASS_DRUM, KRYPTON_VOLUME_GROUP_BASS_DRUM, "bass drum" },
+        { KRYPTON_INSTR_SNARE, KRYPTON_VOLUME_GROUP_SNARE, "snare" },
+        { KRYPTON_INSTR_CYMBAL, KRYPTON_VOLUME_GROUP_CYMBAL, "cymbal" },
+        { KRYPTON_INSTR_CLOSED_HAT, KRYPTON_VOLUME_GROUP_HI_HAT, "closed hat" },
+        { KRYPTON_INSTR_OPEN_HAT, KRYPTON_VOLUME_GROUP_HI_HAT, "open hat" },
+        { KRYPTON_INSTR_LOW_CONGA, KRYPTON_VOLUME_GROUP_TOM_CONGA, "low conga" },
+        { KRYPTON_INSTR_HIGH_CONGA, KRYPTON_VOLUME_GROUP_TOM_CONGA, "high conga" },
+        { KRYPTON_INSTR_RIMSHOT,
+          KRYPTON_VOLUME_GROUP_RIMSHOT_COWBELL_CLAVES, "rimshot" },
+        { KRYPTON_INSTR_CLAVES,
+          KRYPTON_VOLUME_GROUP_RIMSHOT_COWBELL_CLAVES, "claves" },
+        { KRYPTON_INSTR_COWBELL,
+          KRYPTON_VOLUME_GROUP_RIMSHOT_COWBELL_CLAVES, "cowbell" }
+    };
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const size_t frames = fs / 10u;
+    const size_t bytes = frames * 2u * sizeof(int16_t);
+    size_t c;
+
+    for (c = 0u; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        int16_t *base = render_voice_gains(cases[c].instr, frames, fs,
+                                           KR55_Q16_ONE, -1, 0);
+        int16_t *muted = render_voice_gains(cases[c].instr, frames, fs,
+                                            KR55_Q16_ONE,
+                                            (int)cases[c].group, 0);
+        int16_t *other = render_voice_others_muted(cases[c].instr, frames, fs,
+                                                   (int)cases[c].group);
+        char what[128];
+
+        if ((base == 0) || (muted == 0) || (other == 0)) {
+            fail("out of memory in the mixer check");
+            free(base);
+            free(muted);
+            free(other);
+            continue;
+        }
+
+        snprintf(what, sizeof(what), "%s is silent when its group is muted",
+                 cases[c].name);
+        if (!buffer_is_silent(muted, frames)) {
+            fail(what);
+        } else {
+            ok(what);
+        }
+
+        snprintf(what, sizeof(what),
+                 "%s is untouched when every other group is muted",
+                 cases[c].name);
+        if (memcmp(base, other, bytes) != 0) {
+            fail(what);
+        } else {
+            ok(what);
+        }
+
+        snprintf(what, sizeof(what), "%s reaches the mono output", cases[c].name);
+        if (buffer_is_silent(base, frames) || !buffer_is_mono(base, frames)) {
+            fail(what);
+        } else {
+            ok(what);
+        }
+
+        free(base);
+        free(muted);
+        free(other);
+    }
+
+    {
+        int16_t *half = render_voice_gains(KRYPTON_INSTR_SNARE, frames, fs,
+                                           KR55_Q16_ONE / 2, -1, 0);
+        int16_t *full = render_voice_gains(KRYPTON_INSTR_SNARE, frames, fs,
+                                           KR55_Q16_ONE, -1, 0);
+        int16_t *zero = render_voice_gains(KRYPTON_INSTR_SNARE, frames, fs,
+                                           0, -1, 0);
+
+        if ((half == 0) || (full == 0) || (zero == 0)) {
+            fail("out of memory in the master-volume check");
+        } else {
+            double half_rms = voice_window_rms(half, 0u, frames);
+            double full_rms = voice_window_rms(full, 0u, frames);
+            double ratio = (half_rms > 0.0) ? full_rms / half_rms : 0.0;
+
+            if (full_rms <= half_rms) {
+                fail("master volume is not monotonic");
+            } else if ((ratio < 1.9) || (ratio > 2.1)) {
+                fail("master volume is not linear");
+            } else {
+                ok("master volume is monotonic and linear");
+            }
+            if (!buffer_is_silent(zero, frames)) {
+                fail("master volume zero does not produce silence");
+            } else {
+                ok("master volume zero produces silence");
+            }
+        }
+        free(half);
+        free(full);
+        free(zero);
+    }
+
+    {
+        const size_t loud_frames = fs * 3u / 10u;
+        int16_t *quiet = render_all_gains(loud_frames, fs, KR55_Q16_ONE,
+                                          KR55_Q16_ONE);
+        int16_t *loud = render_all_gains(loud_frames, fs, 4 * KR55_Q16_ONE,
+                                         4 * KR55_Q16_ONE);
+        size_t clipped = 0u;
+        int wrapped = 0;
+        size_t i;
+
+        if ((quiet == 0) || (loud == 0)) {
+            fail("out of memory in the loud-mix check");
+        } else {
+            for (i = 0u; i < loud_frames; i++) {
+                int16_t q = quiet[i * 2u];
+                int16_t l = loud[i * 2u];
+
+                if ((q > 0) && (l < 0)) {
+                    wrapped = 1;
+                }
+                if ((q < 0) && (l > 0)) {
+                    wrapped = 1;
+                }
+                if ((l == INT16_MAX) || (l == INT16_MIN)) {
+                    clipped++;
+                }
+            }
+
+            if (wrapped) {
+                fail("a loud mix wraps instead of saturating");
+            } else {
+                ok("a loud mix saturates without wrapping");
+            }
+            if (clipped == 0u) {
+                fail("the loud-mix check never reaches the output rail");
+            } else {
+                ok("a loud mix reaches the output rail");
+            }
+            if (!buffer_is_mono(loud, loud_frames)) {
+                fail("the loud mix is not duplicated mono");
+            } else {
+                ok("the loud mix is duplicated mono");
+            }
+        }
+        free(quiet);
+        free(loud);
+    }
+
+    {
+        krypton_context ctx = krypton_create_context(fs);
+        int16_t *buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+        int16_t *after_reset = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+
+        if ((ctx == 0) || (buf == 0) || (after_reset == 0)) {
+            fail("out of memory in the mixer clamp check");
+        } else {
+            krypton_set_group_volume(ctx, KRYPTON_VOLUME_GROUP_BASS_DRUM, -100);
+            krypton_set_group_volume(ctx, (krypton_volume_group)99, 0);
+            krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
+            krypton_process(ctx, buf, frames);
+            if (!buffer_is_silent(buf, frames)) {
+                fail("a negative group gain is not clamped to silence");
+            } else {
+                ok("a negative group gain is clamped to silence");
+            }
+
+            krypton_reset(ctx);
+            krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
+            krypton_process(ctx, after_reset, frames);
+            if (buffer_is_silent(after_reset, frames)) {
+                fail("krypton_reset() did not restore the default gains");
+            } else {
+                ok("krypton_reset() restores the default gains");
+            }
+        }
+        free(buf);
+        free(after_reset);
+        krypton_destroy_context(ctx);
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
 /* Render an open hat alone and an open hat cut by a later closed trigger, and
  * confirm the closed hit releases the open tail, as the hardware flip-flop
  * does. */
@@ -1954,6 +2255,8 @@ static void usage(const char *program)
            "  --instruments [dir] render and check the implemented voices\n"
            "                     (default dir: build)\n"
            "  --hats             confirm a closed-hat trigger cuts an open tail\n"
+           "  --mixer            verify the six group gains, master volume,\n"
+           "                     output saturation and mono delivery\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
            "  --help             this text\n");
@@ -2008,6 +2311,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(command, "--hats") == 0) {
         return command_hats();
+    }
+    if (strcmp(command, "--mixer") == 0) {
+        return command_mixer();
     }
     if (strcmp(command, "--silence") == 0) {
         if (argc > 2) {

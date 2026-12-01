@@ -46,7 +46,7 @@ TEST_OBJS := $(patsubst test/%.c,$(BUILD)/test/%.o,$(TEST_SRCS))
 
 # Per-sample audio path: build these at -O2 regardless of the size-first
 # default. Later phases add the voice and engine sources here.
-HOT_SRCS := src/kr55.c src/kr55_dsp.c src/kr55_buses.c src/kr55_voice.c src/kr55_engines.c
+HOT_SRCS := src/kr55.c src/kr55_dsp.c src/kr55_buses.c src/kr55_voice.c src/kr55_engines.c src/kr55_mixer.c
 HOT_OBJS := $(patsubst src/%.c,$(BUILD)/src/%.o,$(HOT_SRCS))
 
 $(HOT_OBJS): EXTRA_OPT := $(HOT_OPT)
@@ -89,6 +89,7 @@ check: $(TEST)
 	./$(TEST) --body
 	./$(TEST) --instruments $(BUILD)
 	./$(TEST) --hats
+	./$(TEST) --mixer
 	./$(TEST) --silence $(BUILD)/silence.wav
 
 clean:
