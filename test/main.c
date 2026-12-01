@@ -1483,7 +1483,9 @@ static int command_instruments(const char *dir)
         ok("the low conga lasts about as long as the measured one-shot");
     }
 
-    /* High conga: the same engine tuned up about 1.7 semitones. */
+    /* High conga: its own reference one-shot. The body sweeps 195 -> 180 Hz
+     * (190.5 -> 180.5 Hz by this method) and the end gate bounds the trimmed
+     * tail at the captured ~224 ms. */
     voice_envelope_marks(high_conga, conga_frames, fs, 2u, &peak, &t20, &t40,
                          &duration);
     f_start = voice_pitch(high_conga, conga_frames, fs, 0u, 2048u, 170.0,
@@ -1497,21 +1499,23 @@ static int command_instruments(const char *dir)
     } else {
         ok("the high conga produces a signal");
     }
-    if ((f_start < 196.0) || (f_start > 230.0) || (f_end < 185.0) ||
-        (f_end > 220.0)) {
+    if ((f_start < 184.0) || (f_start > 197.0) || (f_end < 174.0) ||
+        (f_end > 187.0)) {
         fail("the high conga pitch sweep is out of range");
     } else {
-        ok("the high conga sits about 1.7 semitones above the low conga");
+        ok("the high conga sweeps from about 190 Hz down to 180 Hz");
     }
-    if ((t20 < 90) || (t20 > 122) || (t40 < 192) || (t40 > 260)) {
+    /* Same-method reference (high-passed to remove the capture's DC tail):
+     * T20 108 ms, T40 218 ms, duration 224 ms. */
+    if ((t20 < 100) || (t20 > 122) || (t40 < 205) || (t40 > 235)) {
         fail("the high conga envelope times are out of range");
     } else {
-        ok("the high conga T20/T40 follow the shared engine");
+        ok("the high conga T20/T40 match the measured one-shot");
     }
-    if ((duration < 283) || (duration > 383)) {
+    if ((duration < 205) || (duration > 245)) {
         fail("the high conga duration is out of range");
     } else {
-        ok("the high conga duration follows the shared engine");
+        ok("the high conga tail is bounded by the end gate");
     }
 
     /* Bass tom: the congas' switched Bridged-T with the light clipping branch

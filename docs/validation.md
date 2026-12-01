@@ -106,16 +106,19 @@ treated as a capture artifact rather than instrument content (see below).
 The two congas were added after the first report pass. Measured with the same
 2 ms harness envelope, the low conga sweeps 190.5 → 183 Hz (reference 192 → 183
 Hz) with T20/T40 99/205 ms and a 373 ms audible end, against the sound model's
-106/226 ms and 333 ms targets; the high conga sweeps 209.5 → 201 Hz with
-107/209 ms and 371 ms. Both are inside the plan's ±15 % conga tolerance. The
-conga's low-passed noise attack keeps the high band negligible, matching the
-sample; a separate spectral-distance row is not recorded yet.
+106/226 ms and 333 ms targets; this is inside the plan's ±15 % conga
+tolerance. The conga's low-passed noise attack keeps the high band negligible,
+matching the sample; a separate spectral-distance row is not recorded yet.
 
-The high conga's tuning is **not yet empirically validated**: the local
-reference set contains only one conga one-shot, which is the low conga (194 →
-183 Hz). The high conga is implemented from the sound model's `f × 1.10`
-(about +1.7 semitones) and will be checked against a reference sample once one
-is available.
+The high conga is calibrated to its own reference one-shot. That reference is
+synthetic rather than a factory capture, but it was checked against the
+original high-conga sample and is timbrally close. It sweeps 190.5 → 180 Hz by
+the harness method (its high-passed tail reads T20 108 ms, T40 218 ms and a
+224 ms end, after removing the capture's DC pedestal). The render sweeps
+190.5 → 180.5 Hz with T20/T40 111/219 ms and a 225 ms audible end. The high
+conga is therefore gated: its reference is trimmed while the tail is still
+audible, and the shared end gate closes at 1.1 % with a short release. The low
+conga keeps its natural envelope with no gate.
 
 ### Toms
 

@@ -196,16 +196,19 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0, 0u,
         Q16_PERCENT(12), KR55_Q16_ONE
     },
-    /* The high conga is the same circuit tuned up about 1.7 semitones
-     * (213 -> 201 Hz), with the same sweep and envelope. */
+    /* The high conga is calibrated to its own reference one-shot: the body
+     * sweeps 195 -> 180 Hz, close to the low conga's start but settling a
+     * little lower. The capture is trimmed while the tail is still audible,
+     * so the shared end gate closes at about 1.1 % (the T40 point) with a
+     * short release, bounding the voice at the captured ~224 ms. */
     [KRYPTON_INSTR_HIGH_CONGA] = {
         KR55_ENGINE_CONGA,
-        213u, 201u, 60000u,
-        112400u, 112400u, Q30_PERCENT(90), Q30_PERCENT(10), 2000u,
+        195u, 180u, 60000u,
+        122000u, 122000u, Q30_PERCENT(90), Q30_PERCENT(10), 2000u,
         Q16_PERCENT(100),
         2000u, 8000u, Q30_PERCENT(60), Q30_PERCENT(40),
         0u, 700u,
-        0, 0u,
+        (int32_t)(((int64_t)11000 * KR55_Q30_ONE) / 1000000), 3000u,
         Q16_PERCENT(12), KR55_Q16_ONE
     },
     /* The bass tom is the congas' switched Bridged-T without the pink-noise
@@ -454,6 +457,8 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                              sample_rate);
         kr55_biquad_set_lowpass(&voice->out_lp, config->out_lp_hz,
                                 sample_rate);
+        kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
+                           config->gate_release_us, sample_rate);
         break;
 
     case KR55_ENGINE_TOM:

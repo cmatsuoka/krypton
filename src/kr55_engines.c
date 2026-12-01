@@ -12,8 +12,9 @@
  *               the strong measured even partial), a ~20 Hz DC blocker, an
  *               ~11 kHz output roll-off and the end gate that bounds the tail.
  *   Conga:      sin(194 -> 183 Hz) * env over a 60 ms pitch sweep, plus a
- *               short low-passed noise attack that also carries the trigger
- *               bleed. The high conga is the same engine tuned up ~1.7 st.
+ *               short low-passed noise attack carrying the trigger bleed.
+ *               The high conga reuses the engine at 195 -> 180 Hz and bounds
+ *               its trimmed reference tail with the shared end gate.
  *   Tom:        the congas' swept body without the noise attack, run through
  *               the light clipping branch and bounded by the end gate. The
  *               bass tom is the native tuning, the tom-tom ~1.7 st up.
@@ -174,6 +175,7 @@ void kr55_engine_conga_trigger(struct kr55_voice *voice)
     /* The attack filter is cleared so a retrigger cannot leak the previous
      * hit's noise state into the new strike. */
     kr55_biquad_clear(&voice->out_lp);
+    kr55_end_gate_reset(&voice->gate);
 }
 
 int32_t kr55_engine_conga_process(struct kr55_voice *voice,
@@ -181,6 +183,7 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
 {
     int32_t body = kr55_body_process(&voice->body);
     int32_t attack;
+    int32_t out;
     int64_t mixed;
 
     attack = shaped_noise(voice, &voice->noise_env, &voice->out_lp, bus, 0);
@@ -188,11 +191,26 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
     mixed = kr55_mul_q31_gain(body, voice->body_gain_q16)
           + (int64_t)attack;
 
-    if (kr55_body_idle(&voice->body) && kr55_env2_idle(&voice->noise_env)) {
+    out = kr55_sat_i64_to_i32(mixed);
+
+    /* The high conga's reference one-shot is cut before the exponential tail
+     * has decayed, so that voice uses the shared end gate. The low conga sets
+     * a zero threshold and keeps its naturally decaying tail. */
+    if (voice->gate.threshold_q30 != 0) {
+        int32_t gate = kr55_end_gate_process(&voice->gate,
+                                             kr55_env2_level(&voice->body.env));
+
+        out = kr55_mul_q30_q31(gate, out);
+        if (kr55_body_idle(&voice->body) &&
+            kr55_env2_idle(&voice->noise_env) && (voice->gate.idle != 0)) {
+            voice->active = 0;
+        }
+    } else if (kr55_body_idle(&voice->body) &&
+               kr55_env2_idle(&voice->noise_env)) {
         voice->active = 0;
     }
 
-    return kr55_sat_i64_to_i32(mixed);
+    return out;
 }
 
 /* The toms share the congas' switched Bridged-T circuit but have no pink-noise
