@@ -240,6 +240,16 @@ void krypton_select_rhythm(krypton_context handle, krypton_rhythm_group group,
     kr55_pattern_select(ctx, (uint8_t)group, (uint8_t)variation);
 }
 
+void krypton_set_variation(krypton_context handle, krypton_variation variation)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_pattern_set_variation(ctx, (uint8_t)variation);
+}
+
 void krypton_start(krypton_context handle)
 {
     kr55_pattern_start((struct kr55_context_s *)handle);

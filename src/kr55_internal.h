@@ -562,6 +562,7 @@ void kr55_pattern_init(struct kr55_context_s *ctx);
 void kr55_pattern_set_sample_rate(struct kr55_context_s *ctx);
 void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
                          uint8_t variation);
+void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation);
 void kr55_pattern_start(struct kr55_context_s *ctx);
 void kr55_pattern_stop(struct kr55_context_s *ctx);
 void kr55_pattern_set_tempo(struct kr55_context_s *ctx, uint32_t tempo_q16);

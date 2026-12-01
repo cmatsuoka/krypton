@@ -133,9 +133,16 @@ void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity)
 
 /* Select the pattern the sequencer plays. The group is a front-panel button and
  * the variation is one of its A/B/C buttons. An invalid group or variation is
- * ignored. Selecting a pattern resets the playhead to its first step. */
+ * ignored. Selecting a pattern resets the playhead to its first step; use
+ * krypton_set_variation() to switch banks without restarting. */
 void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
                            krypton_variation variation);
+
+/* Switch the A/B/C variation bank of the selected group without restarting the
+ * playhead. The new bank takes over at the current step, as the hardware's
+ * bank address lines do. An invalid variation, or a bank with no pattern, is
+ * ignored. */
+void krypton_set_variation(krypton_context ctx, krypton_variation variation);
 
 /* Start the selected pattern at its first step. The clock advances while
  * krypton_process() runs. Starting an already running sequencer restarts it

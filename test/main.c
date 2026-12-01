@@ -2325,60 +2325,91 @@ static int command_silence(const char *path)
     return failures == 0 ? 0 : 1;
 }
 
-static int command_rhythm(const char *path)
+static int command_rhythm(const char *path, krypton_variation render_variation)
 {
     static const struct {
         krypton_instr instr;
         const char *grid;
-    } expected[] = {
-        { KRYPTON_INSTR_BASS_DRUM, "O-------O---O---O-------O---O---" },
-        { KRYPTON_INSTR_CLOSED_HAT, "O-OOO-O-O-O-O-O-O-OOO-O-O-O-O-O-" },
-        { KRYPTON_INSTR_LOW_CONGA, "------------O-O-------------O-O-" },
-        { KRYPTON_INSTR_HIGH_CONGA, "O-----O-O-------O-----O-O-----O-" },
-        { KRYPTON_INSTR_CLAVES, "O-----O-----O-------O---O-------" }
+    } expected[KRYPTON_VARIATION_COUNT][5] = {
+        {
+            /* Mambo */
+            { KRYPTON_INSTR_BASS_DRUM, "O-----O-O---O---O-----O-O---O---" },
+            { KRYPTON_INSTR_CLOSED_HAT, "O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-" },
+            { KRYPTON_INSTR_LOW_CONGA, "------------O-O-------O-----O-O-" },
+            { KRYPTON_INSTR_HIGH_CONGA, "----O-----O---------O-----O-----" },
+            { KRYPTON_INSTR_CLAVES, "O---O---O---O---O---O-O-O---O-O-" }
+        },
+        {
+            /* Rumba */
+            { KRYPTON_INSTR_BASS_DRUM, "O-------O---O---O-------O---O---" },
+            { KRYPTON_INSTR_CLOSED_HAT, "O-OOO-O-O-O-O-O-O-OOO-O-O-O-O-O-" },
+            { KRYPTON_INSTR_LOW_CONGA, "------------O-O-------------O-O-" },
+            { KRYPTON_INSTR_HIGH_CONGA, "O-----O-O-------O-----O-O-----O-" },
+            { KRYPTON_INSTR_CLAVES, "O-----O-----O-------O---O-------" }
+        },
+        {
+            /* Beguine */
+            { KRYPTON_INSTR_BASS_DRUM, "O-------O---O---O-------O---O---" },
+            { KRYPTON_INSTR_CLOSED_HAT, "O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-O-" },
+            { KRYPTON_INSTR_LOW_CONGA, "O-------O---O---O-------O---O---" },
+            { KRYPTON_INSTR_HIGH_CONGA, "--O---O---O---O---O---O---O---O-" },
+            { KRYPTON_INSTR_CLAVES, "O-----O-----O-------O---O-------" }
+        }
     };
-    const struct kr55_pattern *pattern =
-        kr55_pattern_lookup((uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
-                            (uint8_t)KRYPTON_VARIATION_B);
+    static const char *const variation_names[KRYPTON_VARIATION_COUNT] = {
+        "Mambo", "Rumba", "Beguine"
+    };
+    static const char *const row_names[5] = {
+        "bass drum", "hi-hat", "low conga", "high conga", "claves"
+    };
     krypton_context ctx;
     const uint32_t sample_rate = KRYPTON_DEFAULT_SAMPLE_RATE;
     size_t frames = (size_t)(5.0 * (double)sample_rate + 0.5);
     int16_t *buffer;
     size_t i;
+    size_t variation;
     size_t row;
     int grid_ok = 1;
     size_t first_bar_hits = 0u;
     size_t second_bar_hits = 0u;
+    struct kr55_context_s *internal;
 
-    if ((pattern == 0) || (pattern->steps != 32u)) {
-        printf("FAIL: the Rumba pattern is missing or not 32 steps\n");
-        failures++;
-        return 1;
-    }
+    /* Decode every step of the group's three banks against the chart. */
+    for (variation = 0u; variation < (size_t)KRYPTON_VARIATION_COUNT;
+         variation++) {
+        const struct kr55_pattern *pattern = kr55_pattern_lookup(
+            (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+            (uint8_t)variation);
 
-    /* Decode every step and compare the five sounding rows with the chart. */
-    for (row = 0u; row < sizeof(expected) / sizeof(expected[0]); row++) {
-        for (i = 0u; i < 32u; i++) {
-            unsigned int mask = kr55_pattern_step_voices(
-                (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
-                pattern->rom[i]);
-            int hit = (int)((mask >> (unsigned int)expected[row].instr) & 1u);
-            char want = expected[row].grid[i];
+        if ((pattern == 0) || (pattern->steps != 32u)) {
+            printf("FAIL: the %s pattern is missing or not 32 steps\n",
+                   variation_names[variation]);
+            failures++;
+            grid_ok = 0;
+            continue;
+        }
 
-            if ((hit != 0) != (want == 'O')) {
-                printf("FAIL: Rumba %s step %lu\n",
-                       (row == 0u) ? "bass drum"
-                                   : (row == 1u) ? "hi-hat"
-                                   : (row == 2u) ? "low conga"
-                                   : (row == 3u) ? "high conga"
-                                                 : "claves",
-                       (unsigned long)i);
-                grid_ok = 0;
+        for (row = 0u; row < 5u; row++) {
+            for (i = 0u; i < 32u; i++) {
+                unsigned int mask = kr55_pattern_step_voices(
+                    (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                    pattern->rom[i]);
+                int hit =
+                    (int)((mask >> (unsigned int)expected[variation][row].instr)
+                          & 1u);
+                char want = expected[variation][row].grid[i];
+
+                if ((hit != 0) != (want == 'O')) {
+                    printf("FAIL: %s %s step %lu\n",
+                           variation_names[variation], row_names[row],
+                           (unsigned long)i);
+                    grid_ok = 0;
+                }
             }
         }
     }
     if (grid_ok != 0) {
-        ok("the Rumba pattern decodes step-for-step against the chart");
+        ok("Mambo, Rumba and Beguine decode step-for-step against the chart");
     } else {
         failures++;
     }
@@ -2391,10 +2422,37 @@ static int command_rhythm(const char *path)
         krypton_destroy_context(ctx);
         return 1;
     }
+    internal = (struct kr55_context_s *)ctx;
+
+    /* Bank switching keeps the playhead: start on A, run past a few steps,
+     * then switch to B and confirm the pattern changed in place. */
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_A);
+    krypton_set_tempo(ctx, 120u, 0u);
+    krypton_start(ctx);
+    krypton_process(ctx, buffer, frames / 4u);
+
+    {
+        uint8_t step_before = internal->sequencer.step;
+
+        krypton_set_variation(ctx, KRYPTON_VARIATION_B);
+
+        if ((internal->sequencer.variation !=
+             (uint8_t)KRYPTON_VARIATION_B) ||
+            (internal->sequencer.pattern !=
+             kr55_pattern_lookup((uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                                 (uint8_t)KRYPTON_VARIATION_B)) ||
+            (internal->sequencer.step != step_before) ||
+            (krypton_running(ctx) == 0)) {
+            printf("FAIL: A/B/C bank switching restarted the playhead\n");
+            failures++;
+        } else {
+            ok("the A/B/C bank switch changes the pattern in place");
+        }
+    }
 
     krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
-                          KRYPTON_VARIATION_B);
-    krypton_set_tempo(ctx, 120u, 0u);
+                          render_variation);
     krypton_start(ctx);
     krypton_process(ctx, buffer, frames);
 
@@ -2412,10 +2470,12 @@ static int command_rhythm(const char *path)
 
     if ((buffer_is_silent(buffer, frames) != 0) ||
         (first_bar_hits == 0u) || (second_bar_hits == 0u)) {
-        printf("FAIL: the Rumba replay is silent or empty in a bar\n");
+        printf("FAIL: the %s replay is silent or empty in a bar\n",
+               variation_names[render_variation]);
         failures++;
     } else {
-        ok("the Rumba replay sounds across both bars");
+        printf("ok  : the %s replay sounds across both bars\n",
+               variation_names[render_variation]);
     }
 
     if (krypton_running(ctx) == 0) {
@@ -2466,8 +2526,10 @@ static void usage(const char *program)
            "                     output saturation and mono delivery\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
-           "  --rhythm [path]    check the Rumba pattern, render two bars and\n"
-           "                     write a WAV file (default: build/rumba.wav)\n"
+           "  --rhythm [path] [a|b|c]\n"
+           "                     check the Rumba group, render two bars of the\n"
+           "                     selected variation and write a WAV file\n"
+           "                     (default: path build/rumba.wav, variation b)\n"
            "  --help             this text\n");
 }
 
@@ -2531,12 +2593,27 @@ int main(int argc, char **argv)
         return command_silence(path);
     }
     if (strcmp(command, "--rhythm") == 0) {
+        krypton_variation variation = KRYPTON_VARIATION_B;
+
+        if (argc > 3) {
+            char which = argv[3][0];
+
+            if ((which == 'a') || (which == 'A')) {
+                variation = KRYPTON_VARIATION_A;
+            } else if ((which == 'c') || (which == 'C')) {
+                variation = KRYPTON_VARIATION_C;
+            }
+        }
         if (argc > 2) {
             path = argv[2];
         } else {
-            path = "build/rumba.wav";
+            path = (variation == KRYPTON_VARIATION_A)
+                       ? "build/mambo.wav"
+                       : (variation == KRYPTON_VARIATION_C)
+                             ? "build/beguine.wav"
+                             : "build/rumba.wav";
         }
-        return command_rhythm(path);
+        return command_rhythm(path, variation);
     }
     if (strcmp(command, "--help") == 0) {
         usage(argv[0]);

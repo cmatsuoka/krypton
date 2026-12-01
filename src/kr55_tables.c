@@ -190,9 +190,16 @@ const int32_t kr55_softclip[KR55_SOFTCLIP_TABLE_SIZE] = {
      2147476401,  2147481525,  2147483385,  2147483647,
 };
 
-/* Rumba, group 4 variation B. The bytes are the active-low mask-ROM steps in
- * musical order (step 0 first). The ROM counters the other way, so the dump's
- * address for step p is 31 - p. */
+/* Mambo, Rumba and Beguine, group 4 variations A/B/C. The bytes are the
+ * active-low mask-ROM steps in musical order (step 0 first). The ROM counters
+ * the other way, so the dump's address for step p is 31 - p. */
+static const uint8_t kr55_mambo_rom[KR55_PATTERN_MAX_STEPS] = {
+    0x76, 0xff, 0xf7, 0xff, 0x37, 0xff, 0xf6, 0xff,
+    0x76, 0xff, 0xb7, 0xff, 0x56, 0xff, 0xd7, 0xff,
+    0x76, 0xff, 0xf7, 0xff, 0x37, 0xff, 0x56, 0xff,
+    0x76, 0xff, 0xb7, 0xff, 0x56, 0xff, 0x57, 0xff
+};
+
 static const uint8_t kr55_rumba_rom[KR55_PATTERN_MAX_STEPS] = {
     0x36, 0xff, 0xf7, 0xf7, 0xf7, 0xff, 0x37, 0xff,
     0xb6, 0xff, 0xf7, 0xff, 0x56, 0xff, 0xd7, 0xff,
@@ -200,15 +207,34 @@ static const uint8_t kr55_rumba_rom[KR55_PATTERN_MAX_STEPS] = {
     0x36, 0xff, 0xf7, 0xff, 0xd6, 0xff, 0x97, 0xff
 };
 
+static const uint8_t kr55_beguine_rom[KR55_PATTERN_MAX_STEPS] = {
+    0x56, 0xff, 0xb7, 0xff, 0xf7, 0xff, 0x37, 0xff,
+    0xd6, 0xff, 0xb7, 0xff, 0x56, 0xff, 0xb7, 0xff,
+    0xd6, 0xff, 0xb7, 0xff, 0x77, 0xff, 0xb7, 0xff,
+    0x56, 0xff, 0xb7, 0xff, 0xd6, 0xff, 0xb7, 0xff
+};
+
+static const struct kr55_pattern kr55_pattern_mambo = {
+    KR55_PATTERN_MAX_STEPS, kr55_mambo_rom
+};
+
 static const struct kr55_pattern kr55_pattern_rumba = {
     KR55_PATTERN_MAX_STEPS, kr55_rumba_rom
+};
+
+static const struct kr55_pattern kr55_pattern_beguine = {
+    KR55_PATTERN_MAX_STEPS, kr55_beguine_rom
 };
 
 /* Sparse pattern table: only the transcribed patterns have an entry. */
 static const struct kr55_pattern *const kr55_patterns
     [KRYPTON_RHYTHM_GROUP_COUNT][KRYPTON_VARIATION_COUNT] = {
+        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KRYPTON_VARIATION_A] =
+            &kr55_pattern_mambo,
         [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KRYPTON_VARIATION_B] =
-            &kr55_pattern_rumba
+            &kr55_pattern_rumba,
+        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KRYPTON_VARIATION_C] =
+            &kr55_pattern_beguine
     };
 
 const struct kr55_pattern *kr55_pattern_lookup(uint8_t group, uint8_t variation)

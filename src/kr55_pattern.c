@@ -227,6 +227,33 @@ void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
     seq->step_pos = 0u;
 }
 
+void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
+{
+    struct kr55_sequencer *seq;
+    const struct kr55_pattern *pattern;
+
+    if (ctx == 0) {
+        return;
+    }
+    if (variation >= (uint8_t)KRYPTON_VARIATION_COUNT) {
+        return;
+    }
+    seq = &ctx->sequencer;
+    pattern = kr55_pattern_lookup(seq->group, variation);
+    if (pattern == 0) {
+        return;
+    }
+
+    /* The bank address lines change in place: no playhead reset. If the new
+     * pattern is shorter, wrap the current step into it. */
+    seq->variation = variation;
+    seq->pattern = pattern;
+    seq->steps = pattern->steps;
+    if (seq->step >= seq->steps) {
+        seq->step = 0u;
+    }
+}
+
 void kr55_pattern_start(struct kr55_context_s *ctx)
 {
     struct kr55_sequencer *seq;
