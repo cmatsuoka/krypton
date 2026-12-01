@@ -2,8 +2,8 @@
  * kr55_tables.c - flash-resident tables for the Krypton library.
  *
  * The sine quadrant and the soft-clip curve follow the shared fixed-point DSP
- * layer's one-shared-table policy. The KR-55's ROM pattern data is added in a
- * later phase.
+ * layer's one-shared-table policy. The rhythm patterns are stored as
+ * active-low ROM step bytes, exactly as the mask ROM holds them.
  *
  * The sine table stores only the first quadrant, as a file-scope `const`
  * array. The full period is rebuilt once, on the first context creation, into
@@ -189,3 +189,34 @@ const int32_t kr55_softclip[KR55_SOFTCLIP_TABLE_SIZE] = {
      2147387067,  2147423556,  2147449288,  2147466264,
      2147476401,  2147481525,  2147483385,  2147483647,
 };
+
+/* Rumba, group 4 variation B. The bytes are the active-low mask-ROM steps in
+ * musical order (step 0 first). The ROM counters the other way, so the dump's
+ * address for step p is 31 - p. */
+static const uint8_t kr55_rumba_rom[KR55_PATTERN_MAX_STEPS] = {
+    0x36, 0xff, 0xf7, 0xf7, 0xf7, 0xff, 0x37, 0xff,
+    0xb6, 0xff, 0xf7, 0xff, 0x56, 0xff, 0xd7, 0xff,
+    0xb6, 0xff, 0xf7, 0xf7, 0x77, 0xff, 0xb7, 0xff,
+    0x36, 0xff, 0xf7, 0xff, 0xd6, 0xff, 0x97, 0xff
+};
+
+static const struct kr55_pattern kr55_pattern_rumba = {
+    KR55_PATTERN_MAX_STEPS, kr55_rumba_rom
+};
+
+/* Sparse pattern table: only the transcribed patterns have an entry. */
+static const struct kr55_pattern *const kr55_patterns
+    [KRYPTON_RHYTHM_GROUP_COUNT][KRYPTON_VARIATION_COUNT] = {
+        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KRYPTON_VARIATION_B] =
+            &kr55_pattern_rumba
+    };
+
+const struct kr55_pattern *kr55_pattern_lookup(uint8_t group, uint8_t variation)
+{
+    if ((group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) ||
+        (variation >= (uint8_t)KRYPTON_VARIATION_COUNT)) {
+        return 0;
+    }
+
+    return kr55_patterns[group][variation];
+}

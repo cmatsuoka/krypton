@@ -17,6 +17,7 @@
  *   --mixer             verify the six group gains, the master volume, output
  *                       saturation and mono delivery
  *   --silence [path]    render silence, check it, and write a WAV file
+ *   --rhythm [path]     check and render two bars of the Rumba pattern
  *
  * Exit status is 0 when every check passed, 1 otherwise.
  */
@@ -2324,6 +2325,124 @@ static int command_silence(const char *path)
     return failures == 0 ? 0 : 1;
 }
 
+static int command_rhythm(const char *path)
+{
+    static const struct {
+        krypton_instr instr;
+        const char *grid;
+    } expected[] = {
+        { KRYPTON_INSTR_BASS_DRUM, "O-------O---O---O-------O---O---" },
+        { KRYPTON_INSTR_CLOSED_HAT, "O-OOO-O-O-O-O-O-O-OOO-O-O-O-O-O-" },
+        { KRYPTON_INSTR_LOW_CONGA, "------------O-O-------------O-O-" },
+        { KRYPTON_INSTR_HIGH_CONGA, "O-----O-O-------O-----O-O-----O-" },
+        { KRYPTON_INSTR_CLAVES, "O-----O-----O-------O---O-------" }
+    };
+    const struct kr55_pattern *pattern =
+        kr55_pattern_lookup((uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                            (uint8_t)KRYPTON_VARIATION_B);
+    krypton_context ctx;
+    const uint32_t sample_rate = KRYPTON_DEFAULT_SAMPLE_RATE;
+    size_t frames = (size_t)(5.0 * (double)sample_rate + 0.5);
+    int16_t *buffer;
+    size_t i;
+    size_t row;
+    int grid_ok = 1;
+    size_t first_bar_hits = 0u;
+    size_t second_bar_hits = 0u;
+
+    if ((pattern == 0) || (pattern->steps != 32u)) {
+        printf("FAIL: the Rumba pattern is missing or not 32 steps\n");
+        failures++;
+        return 1;
+    }
+
+    /* Decode every step and compare the five sounding rows with the chart. */
+    for (row = 0u; row < sizeof(expected) / sizeof(expected[0]); row++) {
+        for (i = 0u; i < 32u; i++) {
+            unsigned int mask = kr55_pattern_step_voices(
+                (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                pattern->rom[i]);
+            int hit = (int)((mask >> (unsigned int)expected[row].instr) & 1u);
+            char want = expected[row].grid[i];
+
+            if ((hit != 0) != (want == 'O')) {
+                printf("FAIL: Rumba %s step %lu\n",
+                       (row == 0u) ? "bass drum"
+                                   : (row == 1u) ? "hi-hat"
+                                   : (row == 2u) ? "low conga"
+                                   : (row == 3u) ? "high conga"
+                                                 : "claves",
+                       (unsigned long)i);
+                grid_ok = 0;
+            }
+        }
+    }
+    if (grid_ok != 0) {
+        ok("the Rumba pattern decodes step-for-step against the chart");
+    } else {
+        failures++;
+    }
+
+    ctx = krypton_create_context(sample_rate);
+    buffer = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    if ((ctx == 0) || (buffer == 0)) {
+        printf("FAIL: out of memory\n");
+        free(buffer);
+        krypton_destroy_context(ctx);
+        return 1;
+    }
+
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_B);
+    krypton_set_tempo(ctx, 120u, 0u);
+    krypton_start(ctx);
+    krypton_process(ctx, buffer, frames);
+
+    for (i = 0u; i < frames; i++) {
+        int16_t sample = buffer[i * 2u];
+
+        if (sample != 0) {
+            if (i < frames / 2u) {
+                first_bar_hits++;
+            } else {
+                second_bar_hits++;
+            }
+        }
+    }
+
+    if ((buffer_is_silent(buffer, frames) != 0) ||
+        (first_bar_hits == 0u) || (second_bar_hits == 0u)) {
+        printf("FAIL: the Rumba replay is silent or empty in a bar\n");
+        failures++;
+    } else {
+        ok("the Rumba replay sounds across both bars");
+    }
+
+    if (krypton_running(ctx) == 0) {
+        printf("FAIL: the sequencer is not running after krypton_start()\n");
+        failures++;
+    }
+
+    krypton_stop(ctx);
+    if (krypton_running(ctx) != 0) {
+        printf("FAIL: the sequencer still runs after krypton_stop()\n");
+        failures++;
+    } else {
+        ok("the transport starts and stops");
+    }
+
+    if (wav_write_stereo16(path, buffer, frames, sample_rate) != 0) {
+        printf("FAIL: could not write %s\n", path);
+        failures++;
+    } else {
+        printf("ok  : wrote %s (%lu frames)\n", path, (unsigned long)frames);
+    }
+
+    free(buffer);
+    krypton_destroy_context(ctx);
+    return failures == 0 ? 0 : 1;
+}
+
 static void usage(const char *program)
 {
     printf("usage: %s <command>\n\n", program);
@@ -2347,6 +2466,8 @@ static void usage(const char *program)
            "                     output saturation and mono delivery\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
+           "  --rhythm [path]    check the Rumba pattern, render two bars and\n"
+           "                     write a WAV file (default: build/rumba.wav)\n"
            "  --help             this text\n");
 }
 
@@ -2408,6 +2529,14 @@ int main(int argc, char **argv)
             path = argv[2];
         }
         return command_silence(path);
+    }
+    if (strcmp(command, "--rhythm") == 0) {
+        if (argc > 2) {
+            path = argv[2];
+        } else {
+            path = "build/rumba.wav";
+        }
+        return command_rhythm(path);
     }
     if (strcmp(command, "--help") == 0) {
         usage(argv[0]);

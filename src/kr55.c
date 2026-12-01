@@ -5,9 +5,9 @@
  * bounded buffer clear. The internal symbols use the kr55_ prefix; the
  * host-visible entry points use krypton_.
  *
- * The shared Ring1/Ring2/noise buses, all twelve voices and the six-group
- * panel mixer are part of the context now; the sequencer arrives in a later
- * phase. krypton_process() sums the active voices into six group buses,
+ * The shared Ring1/Ring2/noise buses, all twelve voices, the six-group panel
+ * mixer and the basic rhythm sequencer live in the context. krypton_process()
+ * advances the step clock, sums the active voices into six group buses,
  * applies the panel and master gains, and writes the mono result to both
  * output channels.
  */
@@ -54,6 +54,7 @@ void kr55_init(struct kr55_context_s *ctx, uint32_t sample_rate)
     kr55_buses_init(&ctx->buses, sample_rate);
     kr55_voice_init_all(ctx);
     kr55_mixer_init(&ctx->mixer);
+    kr55_pattern_init(ctx);
 }
 
 krypton_context krypton_create_context(uint32_t sample_rate)
@@ -89,6 +90,7 @@ void krypton_set_sample_rate(krypton_context handle, uint32_t sample_rate)
     ctx->sample_rate = sample_rate;
     kr55_buses_init(&ctx->buses, sample_rate);
     kr55_voice_init_all(ctx);
+    kr55_pattern_set_sample_rate(ctx);
 }
 
 void krypton_reset(krypton_context handle)
@@ -174,6 +176,15 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
         int32_t mono;
         int16_t sample;
 
+        /* The sequencer can trigger a voice in the middle of the buffer. When
+         * it does, recompute the bus mask so a newly active voice never reads
+         * a bus this buffer did not generate. */
+        if (ctx->sequencer.running != 0u) {
+            if (kr55_pattern_tick(ctx) != 0u) {
+                bus_need = context_bus_need(ctx);
+            }
+        }
+
         kr55_buses_process_mask(&ctx->buses, &bus, bus_need);
 
         for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
@@ -193,19 +204,9 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
     }
 }
 
-void krypton_trigger(krypton_context handle, krypton_instr instr,
-                     uint8_t velocity)
+void kr55_trigger(struct kr55_context_s *ctx, krypton_instr instr)
 {
-    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
-
-    /* The KR-55 has no velocity control: the voice keys off the leading edge
-     * and the argument is accepted for API symmetry only. */
-    (void)velocity;
-
-    if (ctx == 0) {
-        return;
-    }
-    if (((int)instr < 0) || (instr >= KRYPTON_INSTR_COUNT)) {
+    if ((ctx == 0) || ((int)instr < 0) || (instr >= KRYPTON_INSTR_COUNT)) {
         return;
     }
 
@@ -216,6 +217,58 @@ void krypton_trigger(krypton_context handle, krypton_instr instr,
     if (instr == KRYPTON_INSTR_CLOSED_HAT) {
         kr55_voice_cut_open_hat(&ctx->voices[KRYPTON_INSTR_OPEN_HAT]);
     }
+}
+
+void krypton_trigger(krypton_context handle, krypton_instr instr,
+                     uint8_t velocity)
+{
+    /* The KR-55 has no velocity control: the voice keys off the leading edge
+     * and the argument is accepted for API symmetry only. */
+    (void)velocity;
+
+    kr55_trigger((struct kr55_context_s *)handle, instr);
+}
+
+void krypton_select_rhythm(krypton_context handle, krypton_rhythm_group group,
+                           krypton_variation variation)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_pattern_select(ctx, (uint8_t)group, (uint8_t)variation);
+}
+
+void krypton_start(krypton_context handle)
+{
+    kr55_pattern_start((struct kr55_context_s *)handle);
+}
+
+void krypton_stop(krypton_context handle)
+{
+    kr55_pattern_stop((struct kr55_context_s *)handle);
+}
+
+void krypton_set_tempo(krypton_context handle, uint16_t bpm, uint16_t frac_q16)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_pattern_set_tempo(ctx, ((uint32_t)bpm * 65536u) + (uint32_t)frac_q16);
+}
+
+int krypton_running(const krypton_context handle)
+{
+    const struct kr55_context_s *ctx =
+        (const struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return 0;
+    }
+    return (ctx->sequencer.running != 0u) ? 1 : 0;
 }
 
 void krypton_set_master_volume(krypton_context handle, int32_t volume_q16)

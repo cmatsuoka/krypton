@@ -515,13 +515,71 @@ unsigned int kr55_mixer_group_for_instr(krypton_instr instr);
 int32_t kr55_mixer_process(const struct kr55_mixer *mixer,
                            const int64_t group_sum[KRYPTON_VOLUME_GROUP_COUNT]);
 
-/* One context. The shared buses, the twelve voices and the panel mixer live
- * here; later phases add the sequencer state. */
+/* A rhythm pattern is stored the way the mask ROM stores it: one active-low
+ * byte per step, in musical step order. Bits 0-5 are the dedicated voices;
+ * bits 6-7 are resolved through the group's instrument-select lines. A pattern
+ * covers 16, 20, 24 or 32 steps. */
+#define KR55_PATTERN_MAX_STEPS 32
+
+struct kr55_pattern {
+    uint8_t steps;
+    const uint8_t *rom;
+};
+
+/* The pattern table is sparse until more rhythms are transcribed. A group or
+ * variation without a pattern returns NULL. */
+const struct kr55_pattern *kr55_pattern_lookup(uint8_t group, uint8_t variation);
+
+/* Resolve one ROM step byte of a group into a krypton_instr bit mask. */
+unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte);
+
+/* Tempo defaults and limits from the panel: 120 BPM default, 38..380 range. */
+#define KR55_DEFAULT_TEMPO_Q16 (120u * 65536u)
+#define KR55_MIN_TEMPO_Q16 (38u * 65536u)
+#define KR55_MAX_TEMPO_Q16 (380u * 65536u)
+
+/* Rhythm sequencer state. The transport is started and stopped explicitly;
+ * the step clock is an exact whole-plus-fraction sample period so fractional
+ * tempos do not drift. */
+struct kr55_sequencer {
+    uint32_t tempo_q16;      /* BPM in Q16, clamped to the panel range */
+    uint32_t step_whole;     /* whole samples in a sixteenth-note step */
+    uint32_t step_fraction;  /* remaining fraction, over step_den */
+    uint32_t step_den;       /* denominator of step_fraction */
+    uint32_t step_remainder; /* sub-sample phase handed out per step */
+    uint32_t step_samples;   /* length of the step in play */
+    uint32_t step_pos;       /* samples left in the step in play */
+    uint8_t step;            /* current step index */
+    uint8_t steps;           /* pattern length, 0 when none is selected */
+    uint8_t running;
+    uint8_t started;         /* the first step has fired */
+    uint8_t group;
+    uint8_t variation;
+    const struct kr55_pattern *pattern;
+};
+
+void kr55_pattern_init(struct kr55_context_s *ctx);
+void kr55_pattern_set_sample_rate(struct kr55_context_s *ctx);
+void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
+                         uint8_t variation);
+void kr55_pattern_start(struct kr55_context_s *ctx);
+void kr55_pattern_stop(struct kr55_context_s *ctx);
+void kr55_pattern_set_tempo(struct kr55_context_s *ctx, uint32_t tempo_q16);
+/* Advance the clock by one sample. Returns non-zero when a step fired. */
+uint8_t kr55_pattern_tick(struct kr55_context_s *ctx);
+
+/* Trigger an instrument with the panel's cross-voice rules (a closed hat cuts
+ * a ringing open hat). Shared by the manual trigger and the sequencer. */
+void kr55_trigger(struct kr55_context_s *ctx, krypton_instr instr);
+
+/* One context. The shared buses, the twelve voices, the panel mixer and the
+ * rhythm sequencer live here. */
 struct kr55_context_s {
     uint32_t sample_rate;
     struct kr55_buses buses;
     struct kr55_voice voices[KRYPTON_INSTR_COUNT];
     struct kr55_mixer mixer;
+    struct kr55_sequencer sequencer;
 };
 
 /* Internal context init, shared by create and reset. `sample_rate` may be 0. */

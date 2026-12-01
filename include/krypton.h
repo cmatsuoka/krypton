@@ -72,6 +72,36 @@ typedef enum {
     KRYPTON_VOLUME_GROUP_COUNT = 6
 } krypton_volume_group;
 
+/* The sixteen front-panel rhythm groups, in panel order. A group holds three
+ * A/B/C variations. */
+typedef enum {
+    KRYPTON_GROUP_1_WALTZ = 0,
+    KRYPTON_GROUP_2_BALLAD,
+    KRYPTON_GROUP_3_5_4,
+    KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+    KRYPTON_GROUP_5_POPS,
+    KRYPTON_GROUP_6_ROCK_4_5_6,
+    KRYPTON_GROUP_7_ROCK_10_11_12,
+    KRYPTON_GROUP_8_DISCO_4_5_6,
+    KRYPTON_GROUP_9_FOX_TROT_SHUFFLE_MARCH,
+    KRYPTON_GROUP_10_SWING,
+    KRYPTON_GROUP_11_BOSSANOVA,
+    KRYPTON_GROUP_12_CHA_CHA_SAMBA_AFRO,
+    KRYPTON_GROUP_13_ENKA_TANGO_HABANERA,
+    KRYPTON_GROUP_14_ROCK_1_2_3,
+    KRYPTON_GROUP_15_ROCK_7_8_9,
+    KRYPTON_GROUP_16_DISCO_1_2_3,
+    KRYPTON_RHYTHM_GROUP_COUNT = 16
+} krypton_rhythm_group;
+
+/* The three variation buttons of a rhythm group. */
+typedef enum {
+    KRYPTON_VARIATION_A = 0,
+    KRYPTON_VARIATION_B,
+    KRYPTON_VARIATION_C,
+    KRYPTON_VARIATION_COUNT = 3
+} krypton_variation;
+
 /* Allocate and initialize a context. A sample_rate of 0 selects
  * KRYPTON_DEFAULT_SAMPLE_RATE. Returns NULL when the context cannot be
  * allocated. The returned handle must be released with
@@ -100,6 +130,27 @@ void krypton_process(krypton_context ctx, int16_t *stereo_out, size_t frames);
  * voices key off the leading edge, so `velocity` is accepted and discarded.
  * An instrument outside the enumerated range is ignored. */
 void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity);
+
+/* Select the pattern the sequencer plays. The group is a front-panel button and
+ * the variation is one of its A/B/C buttons. An invalid group or variation is
+ * ignored. Selecting a pattern resets the playhead to its first step. */
+void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
+                           krypton_variation variation);
+
+/* Start the selected pattern at its first step. The clock advances while
+ * krypton_process() runs. Starting an already running sequencer restarts it
+ * from the first step. */
+void krypton_start(krypton_context ctx);
+
+/* Stop the clock. The voices already sounding decay normally. */
+void krypton_stop(krypton_context ctx);
+
+/* Set the tempo as a whole BPM value plus a Q16 fraction of a BPM. The tempo
+ * is clamped to the panel range of 38..380 BPM. */
+void krypton_set_tempo(krypton_context ctx, uint16_t bpm, uint16_t frac_q16);
+
+/* Non-zero while the sequencer clock is running. */
+int krypton_running(const krypton_context ctx);
 
 /* Set the master volume, applied to the summed group mix. The argument is a
  * Q16 linear gain in the range 0..4 (0..262144); 1.0 is the default. Zero is
