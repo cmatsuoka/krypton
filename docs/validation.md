@@ -56,7 +56,7 @@ where explicitly stated.
 | Voice | Peak/centroid (Hz) sample / lib | T20 ms sample / lib | T40 ms sample / lib | Audible end ms sample / lib | Env dB | Spec L1 |
 |---|---:|---:|---:|---:|---:|---:|
 | Bass drum | 54 / 54 (peak) | 50 / 42 | 166 / 162 | 365 / 391 | 1.58 | 0.070 |
-| Snare | 1349 / 1611 (centroid) | 76 / 76 | 126 / 126 | 210 / 201 | 2.92 | 0.302 |
+| Snare | 1349 / 1611 (centroid) | 76 / 75 | 126 / 129 | 210 / 211 | 2.92 | 0.302 |
 
 The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare is a
 broadband voice, so its centroid is the meaningful figure rather than a single
@@ -102,8 +102,9 @@ treated as a capture artifact rather than instrument content (see below).
 - **Snare rattle**: the 3–8 kHz share matches (20.1 % vs 19.8 %). The reference
   noise plateau lasts through about 70 ms and then accelerates; the retuned
   rattle envelope (long slow stage) plus the existing end gate reproduces both
-  this plateau and the measured T20/T40 (76/126 ms). The earlier build decayed
-  the high band several dB too early in the 40–80 ms region.
+  this plateau and the measured T20/T40 (library 75/129 ms against the
+  captured 76/126 ms). The earlier build decayed the high band several dB too
+  early in the 40–80 ms region.
 - **Low band**: the sample carries about 2.9 % of its energy below 200 Hz, most
   of it in the last ~60 ms where the waveform becomes a small positive DC
   pedestal. The library has 0.6 %. No DC/tail component was added to chase
@@ -132,9 +133,10 @@ build.
   nearly DC tail at about −50 dBFS. The library ends with a symmetric fade and
   silence. This is the largest remaining time-domain difference and is treated
   as a capture artifact, not modelled.
-- **Snare audible end**: the library's −70 dB point is about 9 ms earlier than
-  the sample's (201 vs 210 ms), although T20/T40 match exactly. The difference
-  is inside the plan's ±15 % duration tolerance.
+- **Snare audible end**: the library's −70 dB point is about 1 ms later than
+  the sample's (211 vs 210 ms), and T20/T40 are within 5 %. The gate threshold
+  and release were retuned so all three envelope marks fall inside the
+  tightened ±5 % duration tolerance instead of ±15 %.
 - **Bass-drum tail**: the library's −70 dB point is about 26 ms later than the
   sample's (391 vs 365 ms), also inside the ±15 % tolerance.
 - **Spectral distance**: the snare's 1/3-octave L1 is 0.302. Most of it comes

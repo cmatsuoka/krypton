@@ -82,10 +82,10 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
      * body's level, shaped by its own 2 ms / 92 ms envelope. The long rattle
      * slow stage reproduces the capture's high-frequency plateau through the
      * first ~70 ms, where a ~30 ms tail decayed several dB too fast. The end
-     * gate then closes at -9 dB (about 70 ms in) and releases through a ~28 ms
-     * fade; that acceleration supplies the measured T20/T40 (76/126 ms) and
-     * the ~210 ms end. The 45 % rattle gain is the fitted body/rattle balance
-     * after the output shaper. */
+     * gate then closes at about -8.4 dB (just before 70 ms) and releases
+     * through a ~30 ms fade; that acceleration supplies the measured T20/T40
+     * (76/126 ms) and the ~210 ms end. The 45 % rattle gain is the fitted
+     * body/rattle balance after the output shaper. */
     [KRYPTON_INSTR_SNARE] = {
         KR55_ENGINE_SNARE,
         248u, 237u, 60000u,
@@ -93,7 +93,7 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         Q16_PERCENT(100),
         5000u, 230000u, Q30_PERCENT(25), Q30_PERCENT(75),
         600u, 11000u,
-        (int32_t)(((int64_t)354813 * KR55_Q30_ONE) / 1000000), 70000u,
+        (int32_t)(((int64_t)380000 * KR55_Q30_ONE) / 1000000), 76000u,
         Q16_PERCENT(45), KR55_Q16_ONE
     }
 };

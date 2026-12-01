@@ -1359,15 +1359,15 @@ static int command_instruments(const char *dir)
     } else {
         ok("the snare body sits at about 248 Hz");
     }
-    /* Same-method reference bounds (2 ms windows: T20 77 ms, T40 127 ms,
-     * duration 209 ms) with the +/-15 % tolerance; the T20 floor carries the
-     * extra ripple slack a 2 ms window has at 248 Hz. */
-    if ((t20 < 55) || (t20 > 95) || (t40 < 100) || (t40 > 155)) {
+    /* Same-method reference values (2 ms windows: T20 76 ms, T40 126 ms,
+     * duration 210 ms) with the tightened +/-5 % tolerance; the T20 floor
+     * carries the extra ripple slack a 2 ms window has at 248 Hz. */
+    if ((t20 < 72) || (t20 > 80) || (t40 < 120) || (t40 > 132)) {
         fail("the snare envelope times are out of range");
     } else {
         ok("the snare T20/T40 match the gated one-shot");
     }
-    if ((duration < 170) || (duration > 250)) {
+    if ((duration < 200) || (duration > 220)) {
         fail("the snare duration is out of range");
     } else {
         ok("the snare tail is bounded by the end gate");
