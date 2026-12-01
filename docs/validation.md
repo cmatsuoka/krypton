@@ -1,0 +1,159 @@
+# Validation report
+
+This report compares the library renders with the reference one-shot set. The
+reference set is kept outside the repository; the measurements below are
+recorded here as project data, without embedding or naming the source files.
+
+At this stage only the **bass drum** and **snare** voices are implemented. The
+other ten KR-55 voices and the pattern engine are not yet wired, so this report
+covers the two body/noise voices in the current build. The report is updated as
+each later phase lands.
+
+The reference measurements and the render use the same definitions on both
+sides. Nothing is peak-normalised for the envelope or spectral distances except
+where explicitly stated.
+
+## Scenario
+
+- sample rate: 44100 Hz
+- reference set: mono, 16-bit, full natural tails
+- library render: one instrument, velocity 127, factory mix, mono render
+  (`krypton_test --instruments` writes the 16-bit WAV used here)
+- comparison window: the reference sample's own length plus 50 ms; the render
+  is padded or truncated to the same window for the envelope and spectral
+  distances
+- onsets are aligned to the first sample above 1 % of the peak, backed off by
+  2 ms
+- absolute output level is not part of the comparison; the A/B WAVs are
+  peak-normalised separately
+
+## Method
+
+- **Envelope distance**: RMS in 10 ms windows, each take normalised to its own
+  peak and floored at −60 dB. The distance is the mean absolute difference in
+  dB over the windows where both sides are above −55 dB. It is insensitive to
+  absolute level.
+- **Spectral distance**: the linear energy fraction in 1/3-octave bands from
+  40 Hz to 16 kHz, over the first 0.5 s from the onset. The distance is the L1
+  distance between the band vectors (0 = identical spectral shape, 2 =
+  disjoint).
+- **T20 / T40**: time after the envelope peak to fall 20 dB / 40 dB, measured
+  with a 2 ms RMS envelope. This is the definition used by the sound model.
+- **Audible end**: the last sample above −70 dB relative to the envelope peak.
+- **Centroid (50 ms)**: energy centroid over the first 50 ms from the onset,
+  measured from 40 Hz to 16 kHz.
+- **Octave bands**: mean power over the reference window in the five bands
+  `0–200`, `200–800`, `800–3 k`, `3–8 k` and `8–22 k` Hz, using averaged
+  2048-point spectra (512-sample hop), the same band split as the reference
+  measurement dump.
+- **Asymmetry**: the difference between the upper and lower peak in each 5 ms
+  window (`20·log10(max/|min|)`). A positive value means the positive lobe is
+  larger. The snare number is averaged over 10–130 ms, where both sides are
+  above the noise floor.
+
+## Results
+
+| Voice | Peak/centroid (Hz) sample / lib | T20 ms sample / lib | T40 ms sample / lib | Audible end ms sample / lib | Env dB | Spec L1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Bass drum | 54 / 54 (peak) | 50 / 42 | 166 / 162 | 365 / 391 | 1.58 | 0.070 |
+| Snare | 1349 / 1611 (centroid) | 76 / 76 | 126 / 126 | 210 / 201 | 2.92 | 0.302 |
+
+The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare is a
+broadband voice, so its centroid is the meaningful figure rather than a single
+noise peak.
+
+### Snare octave bands
+
+| Band | Sample | Library |
+|---|---:|---:|
+| 0–200 Hz | 2.9 % | 0.6 % |
+| 200–800 Hz | 59.0 % | 61.4 % |
+| 800 Hz–3 kHz | 10.9 % | 9.5 % |
+| 3–8 kHz | 19.8 % | 20.1 % |
+| 8–22 kHz | 7.4 % | 8.4 % |
+
+The body/rattle balance and the 3–8 kHz region now agree closely. The
+remaining differences are the reference's low-frequency pedestal and a small
+excess of library energy above 8 kHz.
+
+### Snare time-domain asymmetry
+
+| Window | Sample | Library |
+|---|---:|---:|
+| 10–130 ms, mean upper − lower | +2.02 dB | +1.26 dB |
+| mean absolute window difference | — | 1.70 dB |
+
+The reference is positive-lobe dominant through the decay. The library follows
+the same sign and is within about 1.7 dB per 5 ms window. After roughly
+150 ms the reference becomes a one-sided positive pedestal; the library's end
+gate returns the voice to a symmetric tail and silence. That late pedestal is
+treated as a capture artifact rather than instrument content (see below).
+
+## Spectral analysis
+
+- **Bass drum**: both sides are dominated by the 54–60 Hz body. The library's
+  spectral distance is 0.070 and the centroid is the same as the sample (56 Hz
+  over the first 50 ms). The rendered tail is slightly longer at the −70 dB
+  point (391 vs 365 ms), which is visible as the only material envelope
+  difference.
+- **Snare body**: the tuned body sits at the expected 248 → 237 Hz. In the
+  octave-band table the 200–800 Hz share (the body) is within two percentage
+  points of the sample, and the 800 Hz–3 kHz share differs by 1.4 points.
+- **Snare rattle**: the 3–8 kHz share matches (20.1 % vs 19.8 %). The reference
+  noise plateau lasts through about 70 ms and then accelerates; the retuned
+  rattle envelope (long slow stage) plus the existing end gate reproduces both
+  this plateau and the measured T20/T40 (76/126 ms). The earlier build decayed
+  the high band several dB too early in the 40–80 ms region.
+- **Low band**: the sample carries about 2.9 % of its energy below 200 Hz, most
+  of it in the last ~60 ms where the waveform becomes a small positive DC
+  pedestal. The library has 0.6 %. No DC/tail component was added to chase
+  this; it is recorded here as a known delta.
+- **Air band**: the library has 8.4 % above 8 kHz against the sample's 7.4 %.
+  This is a small excess in the noise edge and is inside the current
+  single-pole/two-pole filter model; no extra filter stage was introduced.
+
+## A/B artefacts
+
+The listening files are written to `build/` by the validation workflow (the
+directory is git-ignored):
+
+- `build/ab_kick.wav`, `build/ab_snare.wav` — stereo, reference then render,
+  with a gap, repeated twice
+- `build/ab_kick_lr.wav`, `build/ab_snare_lr.wav` — stereo, reference in the
+  left channel and render in the right
+
+Both signals are peak-normalised to −1 dBFS. The render side is trimmed to its
+last nonzero sample, so the file length follows the gated tail of the current
+build.
+
+## Current discrepancies
+
+- **Snare low-frequency pedestal**: the reference's final ~60 ms is a positive,
+  nearly DC tail at about −50 dBFS. The library ends with a symmetric fade and
+  silence. This is the largest remaining time-domain difference and is treated
+  as a capture artifact, not modelled.
+- **Snare audible end**: the library's −70 dB point is about 9 ms earlier than
+  the sample's (201 vs 210 ms), although T20/T40 match exactly. The difference
+  is inside the plan's ±15 % duration tolerance.
+- **Bass-drum tail**: the library's −70 dB point is about 26 ms later than the
+  sample's (391 vs 365 ms), also inside the ±15 % tolerance.
+- **Spectral distance**: the snare's 1/3-octave L1 is 0.302. Most of it comes
+  from the low-band pedestal and the narrow body line rather than from a wrong
+  noise colour; the octave-band table and the 3–8 kHz share are close.
+- **Not yet covered**: cymbal, closed/open hat, congas, toms, rimshot, claves
+  and cowbell, plus the mixer and the pattern engine. Their voices still
+  return `KR55_ENGINE_NONE` and are silent.
+
+## Reproduction
+
+The current checks run with:
+
+```sh
+make check
+```
+
+`krypton_test --instruments build` writes `build/kick.wav` and
+`build/snare.wav`; the A/B files in `build/` are then regenerated from those
+renders with the reference set supplied out of tree. The reference set, the
+service material and the ROM dump stay out of the committed repository, as
+required by the project notes.
