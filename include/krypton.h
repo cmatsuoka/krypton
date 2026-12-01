@@ -41,7 +41,7 @@ extern "C" {
 typedef void *krypton_context;
 
 /* The twelve voices. The order is the panel order and the MIDI map's
- * instrument order. Voices that are not implemented yet ignore a trigger. */
+ * instrument order. Every voice is implemented. */
 typedef enum {
     KRYPTON_INSTR_BASS_DRUM = 0,
     KRYPTON_INSTR_SNARE,
@@ -98,7 +98,7 @@ void krypton_process(krypton_context ctx, int16_t *stereo_out, size_t frames);
 
 /* Trigger one voice. The hardware has no velocity control and the KR-55's
  * voices key off the leading edge, so `velocity` is accepted and discarded.
- * Triggering a voice that is not implemented yet is ignored. */
+ * An instrument outside the enumerated range is ignored. */
 void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity);
 
 /* Set the master volume, applied to the summed group mix. The argument is a

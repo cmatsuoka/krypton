@@ -5,11 +5,11 @@
  * bounded buffer clear. The internal symbols use the kr55_ prefix; the
  * host-visible entry points use krypton_.
  *
- * The shared Ring1/Ring2/noise buses, all voices except the two toms and the
- * six-group panel mixer are part of the context now; the toms and the
- * sequencer arrive in later phases. krypton_process() sums the active voices
- * into six group buses, applies the panel and master gains, and writes the
- * mono result to both output channels.
+ * The shared Ring1/Ring2/noise buses, all twelve voices and the six-group
+ * panel mixer are part of the context now; the sequencer arrives in a later
+ * phase. krypton_process() sums the active voices into six group buses,
+ * applies the panel and master gains, and writes the mono result to both
+ * output channels.
  */
 
 #include <stdlib.h>

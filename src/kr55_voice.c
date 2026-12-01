@@ -2,10 +2,9 @@
  * kr55_voice.c - per-voice state and the fixed parameter table.
  *
  * The parameter table holds the KR-55's fixed synthesis constants: nothing in
- * the audio path is configurable at run time. The implemented voices are the
- * bass drum, the snare, the cymbal, the two hats, the two congas, the cowbell,
- * the rimshot and the claves; the two toms keep KR55_ENGINE_NONE until their
- * phase, so a trigger for them is a no-op.
+ * the audio path is configurable at run time. The implemented voices are all
+ * twelve: the bass drum, the snare, the cymbal, the two hats, the two congas,
+ * the two toms, the cowbell, the rimshot and the claves.
  *
  * Envelope times reach kr55_env2_set_times() in the microseconds the shared
  * layer's coefficient helper expects. That helper maps a segment time t to
@@ -208,6 +207,39 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0u, 700u,
         0, 0u,
         Q16_PERCENT(12), KR55_Q16_ONE
+    },
+    /* The bass tom is the congas' switched Bridged-T without the pink-noise
+     * attack (that is conga-only). Its body sweeps 154 -> 126 Hz over a long
+     * ~80 ms pitch glide (the diode branch keeps the pitch high while the
+     * amplitude is large, so the measured glide is much slower than the
+     * congas' 60 ms), with one ~76 ms decay. The circuit's light clipping
+     * branch (the 3M2 diode network) bends only the top of the attack
+     * waveform: a 1x drive adds the measured ~6 % third harmonic while it
+     * stays clean once the amplitude has fallen. The end gate bounds the tail
+     * where the reference one-shot is trimmed (still at about -54 dB). */
+    [KRYPTON_INSTR_BASS_TOM] = {
+        KR55_ENGINE_TOM,
+        154u, 126u, 80000u,
+        190000u, 190000u, Q30_PERCENT(90), Q30_PERCENT(10), 800u,
+        Q16_PERCENT(100),
+        0u, 0u, 0, 0,
+        0u, 0u,
+        (int32_t)(((int64_t)3200 * KR55_Q30_ONE) / 1000000), 38000u,
+        0, KR55_Q16_ONE,
+        Q16_PERCENT(100), Q16_PERCENT(13)
+    },
+    /* The tom-tom is the same circuit and engine tuned up ~1.7 semitones
+     * (169 -> 139 Hz), the switch position the pattern's `c` line selects. */
+    [KRYPTON_INSTR_TOM_TOM] = {
+        KR55_ENGINE_TOM,
+        169u, 139u, 80000u,
+        190000u, 190000u, Q30_PERCENT(90), Q30_PERCENT(10), 800u,
+        Q16_PERCENT(100),
+        0u, 0u, 0, 0,
+        0u, 0u,
+        (int32_t)(((int64_t)3200 * KR55_Q30_ONE) / 1000000), 38000u,
+        0, KR55_Q16_ONE,
+        Q16_PERCENT(100), Q16_PERCENT(13)
     },
     /* The cowbell is the shared Ring2 bus shaped by a short two-stage
      * envelope and a release fade. The fit values below are the physical
@@ -424,6 +456,11 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                                 sample_rate);
         break;
 
+    case KR55_ENGINE_TOM:
+        kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
+                           config->gate_release_us, sample_rate);
+        break;
+
     case KR55_ENGINE_COWBELL:
         kr55_env2_set_times(&voice->cowbell_env,
                             config->env_fast_us, config->env_slow_us,
@@ -511,6 +548,11 @@ void kr55_voice_trigger(struct kr55_voice *voice)
         kr55_engine_conga_trigger(voice);
         break;
 
+    case KR55_ENGINE_TOM:
+        voice->active = 1;
+        kr55_engine_tom_trigger(voice);
+        break;
+
     case KR55_ENGINE_COWBELL:
         voice->active = 1;
         kr55_engine_cowbell_trigger(voice);
@@ -576,6 +618,10 @@ int32_t kr55_voice_process(struct kr55_voice *voice,
 
     case KR55_ENGINE_CONGA:
         out = kr55_engine_conga_process(voice, bus);
+        break;
+
+    case KR55_ENGINE_TOM:
+        out = kr55_engine_tom_process(voice);
         break;
 
     case KR55_ENGINE_COWBELL:

@@ -4,11 +4,11 @@ This report compares the library renders with the reference one-shot set. The
 reference set is kept outside the repository; the measurements below are
 recorded here as project data, without embedding or naming the source files.
 
-At this stage the **bass drum**, **snare**, **cymbal**, both **hi-hats**, both
-**congas**, the **cowbell**, the **rimshot** and the **claves** are implemented.
-The two toms and the pattern engine are not yet wired, so this report covers
-these ten voices in the current build. The report is updated as each later
-phase lands.
+At this stage **all twelve voices** are implemented: the **bass drum**,
+**snare**, **cymbal**, both **hi-hats**, both **congas**, both **toms**, the
+**cowbell**, the **rimshot** and the **claves**. The pattern engine is not yet
+wired, so this report covers the twelve one-shots in the current build. The
+report is updated as each later phase lands.
 
 The reference measurements and the render use the same definitions on both
 sides. Nothing is peak-normalized for the envelope or spectral distances except
@@ -63,11 +63,12 @@ where explicitly stated.
 | Cymbal | — | 156 / 152 | 457 / 501 | 1056 / 1137 | 3.64 | 0.186 |
 | Closed hat | — | 62 / 61 | 94 / 85 | 106 / 99 | 1.27 | 0.278 |
 | Open hat | — | 225 / 239 | 275 / 277 | 303 / 321 | 1.19 | 0.297 |
+| Tom (bass) | 194 / 163 (centroid) | 158 / 162 | 342 / 336 | 464 / 470 | 0.92 | 0.074 |
 
 The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare,
-cowbell, rimshot and claves are broadband/multi-tone voices, so their centroid
-is the meaningful figure rather than a single noise peak. The metallic rows
-carry the full Ring1 grid (8164/8320/8685/9576/11834/14659 Hz). Their Env dB
+cowbell, rimshot, claves and tom are broadband/multi-tone voices, so their
+centroid is the meaningful figure rather than a single noise peak. The metallic
+rows carry the full Ring1 grid (8164/8320/8685/9576/11834/14659 Hz). Their Env dB
 and Spec L1 columns are the same 10 ms envelope and 1/3-octave distances defined
 above. The open hat's T20 is the same-method RMS value (225 ms); the summary's
 184 ms uses a waveform-peak reference. Its T40 is reported for the record but
@@ -115,6 +116,32 @@ reference set contains only one conga one-shot, which is the low conga (194 →
 183 Hz). The high conga is implemented from the sound model's `f × 1.10`
 (about +1.7 semitones) and will be checked against a reference sample once one
 is available.
+
+### Toms
+
+The two toms were added with the same switched Bridged-T engine as the congas,
+without the conga-only pink-noise attack and through the circuit's light
+clipping branch. Measured with the same 2 ms harness envelope, the bass tom
+sweeps 147.0 → 126.5 Hz (reference 147 → 127 Hz) with T20/T40 162/336 ms and a
+470 ms audible end, against the sound model's 144/327 ms and 469 ms targets;
+the bass tom is inside the plan's ±15 % tom tolerance. The light clip adds the
+measured ~6 % attack third harmonic, and the 99.8 % of energy below 200 Hz
+matches the capture. The 10 ms envelope distance is 0.92 dB and the 1/3-octave
+spectral L1 is 0.074.
+
+The bass tom's peak and centroid differ from the capture because the reference
+onset carries a broadband trigger click that the smooth body attack does not
+reproduce: the reference's 50 ms centroid is 194 Hz against the library's
+163 Hz even though the body and harmonics match. This is treated as a capture
+onset artifact, like the snare's low-frequency pedestal; no separate trigger
+burst was added to chase it.
+
+The tom-tom's tuning is **not yet empirically validated**: the local reference
+set contains only one tom one-shot, which is the bass tom (147 → 127 Hz). The
+tom-tom is implemented from the sound model's `f × 1.10` (about +1.7 semitones,
+169 → 139 Hz) and will be checked against a reference sample once one is
+available. Its render measures 161.5 → 139.5 Hz with the same envelope and
+duration as the bass tom.
 
 ### Cowbell octave bands
 
@@ -291,8 +318,8 @@ Both sides are essentially a 2450 Hz line plus the small third harmonic.
   controls only its own voices, that the master is monotonic and linear, that
   a loud multi-voice render saturates without wrapping, and that the mono mix
   is duplicated to both output channels.
-- **Not yet covered**: the two toms and the pattern engine. Their voices still
-  return `KR55_ENGINE_NONE` and are silent.
+- **Not yet covered**: the pattern engine. All twelve voices are wired and
+  measured above.
 
 ## Reproduction
 
@@ -305,7 +332,8 @@ make check
 `krypton_test --instruments build` writes `build/kick.wav`,
 `build/snare.wav`, `build/cymbal.wav`, `build/closed_hat.wav`,
 `build/open_hat.wav`, `build/low_conga.wav`, `build/high_conga.wav`,
-`build/cowbell.wav`, `build/rimshot.wav` and `build/claves.wav`, and
-`krypton_test --hats` checks the closed/open interaction. The reference set,
-the service material and the ROM dump stay out of the committed repository, as
-required by the project notes.
+`build/bass_tom.wav`, `build/tom_tom.wav`, `build/cowbell.wav`,
+`build/rimshot.wav` and `build/claves.wav`, and `krypton_test --hats` checks
+the closed/open interaction. The reference set, the service material and the
+ROM dump stay out of the committed repository, as required by the project
+notes.

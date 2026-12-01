@@ -1317,6 +1317,7 @@ static int command_instruments(const char *dir)
     const size_t kick_frames = (size_t)fs * 3u / 2u;
     const size_t snare_frames = (size_t)fs * 6u / 10u;
     const size_t conga_frames = (size_t)fs * 6u / 10u;
+    const size_t tom_frames = (size_t)fs * 7u / 10u;
     const size_t cowbell_frames = (size_t)fs * 4u / 10u;
     const size_t rimshot_frames = (size_t)fs / 10u;
     const size_t claves_frames = (size_t)fs / 20u;
@@ -1328,6 +1329,8 @@ static int command_instruments(const char *dir)
     int16_t *low_conga = render_voice(KRYPTON_INSTR_LOW_CONGA, conga_frames, fs);
     int16_t *high_conga = render_voice(KRYPTON_INSTR_HIGH_CONGA,
                                        conga_frames, fs);
+    int16_t *bass_tom = render_voice(KRYPTON_INSTR_BASS_TOM, tom_frames, fs);
+    int16_t *tom_tom = render_voice(KRYPTON_INSTR_TOM_TOM, tom_frames, fs);
     int16_t *cowbell = render_voice(KRYPTON_INSTR_COWBELL, cowbell_frames, fs);
     int16_t *rimshot = render_voice(KRYPTON_INSTR_RIMSHOT, rimshot_frames, fs);
     int16_t *claves = render_voice(KRYPTON_INSTR_CLAVES, claves_frames, fs);
@@ -1343,6 +1346,7 @@ static int command_instruments(const char *dir)
     double f_end;
 
     if ((kick == 0) || (snare == 0) || (low_conga == 0) || (high_conga == 0) ||
+        (bass_tom == 0) || (tom_tom == 0) ||
         (cowbell == 0) || (rimshot == 0) || (claves == 0) ||
         (cymbal == 0) || (closed_hat == 0) || (open_hat == 0)) {
         printf("FAIL: could not render the implemented voices\n");
@@ -1350,6 +1354,8 @@ static int command_instruments(const char *dir)
         free(snare);
         free(low_conga);
         free(high_conga);
+        free(bass_tom);
+        free(tom_tom);
         free(cowbell);
         free(rimshot);
         free(claves);
@@ -1506,6 +1512,78 @@ static int command_instruments(const char *dir)
         fail("the high conga duration is out of range");
     } else {
         ok("the high conga duration follows the shared engine");
+    }
+
+    /* Bass tom: the congas' switched Bridged-T with the light clipping branch
+     * and the end gate. Measured one-shot (same method): pitch 147 -> 127 Hz,
+     * T20 157 ms, T40 341 ms, duration 462 ms. */
+    voice_envelope_marks(bass_tom, tom_frames, fs, 2u, &peak, &t20, &t40,
+                         &duration);
+    f_start = voice_pitch(bass_tom, tom_frames, fs, 0u, 2048u, 120.0, 180.0);
+    f_end = voice_pitch(bass_tom, tom_frames, fs, fs / 3u, 4096u, 120.0, 145.0);
+    printf("bass tom : pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
+           "duration %ld ms\n", f_start, f_end, t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the bass tom rendered silence");
+    } else {
+        ok("the bass tom produces a signal");
+    }
+    if ((f_start < 141.0) || (f_start > 153.0) || (f_end < 121.0) ||
+        (f_end > 133.0)) {
+        fail("the bass tom pitch sweep is out of range");
+    } else {
+        ok("the bass tom sweeps from about 147 Hz down to 127 Hz");
+    }
+    /* The measured one-shot T20/T40/duration with the +/-15 % plan tolerance. */
+    if ((t20 < 133) || (t20 > 181) || (t40 < 290) || (t40 > 392)) {
+        fail("the bass tom envelope times are out of range");
+    } else {
+        ok("the bass tom T20/T40 match the measured one-shot");
+    }
+    if ((duration < 392) || (duration > 531)) {
+        fail("the bass tom duration is out of range");
+    } else {
+        ok("the bass tom lasts about as long as the measured one-shot");
+    }
+    {
+        size_t window = (size_t)fs * 60u / 1000u;
+        double p147 = voice_bin(bass_tom, tom_frames, fs, window, 147.0);
+        double p441 = voice_bin(bass_tom, tom_frames, fs, window, 441.0);
+
+        if ((p147 <= 0.0) || (p441 < 0.01 * p147) || (p441 > 0.2 * p147)) {
+            fail("the bass tom third harmonic is out of range");
+        } else {
+            ok("the bass tom carries the measured attack third harmonic");
+        }
+    }
+
+    /* Tom-tom: the same engine tuned up about 1.7 semitones. */
+    voice_envelope_marks(tom_tom, tom_frames, fs, 2u, &peak, &t20, &t40,
+                         &duration);
+    f_start = voice_pitch(tom_tom, tom_frames, fs, 0u, 2048u, 135.0, 200.0);
+    f_end = voice_pitch(tom_tom, tom_frames, fs, fs / 3u, 4096u, 130.0, 160.0);
+    printf("tom tom  : pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
+           "duration %ld ms\n", f_start, f_end, t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the tom-tom rendered silence");
+    } else {
+        ok("the tom-tom produces a signal");
+    }
+    if ((f_start < 154.0) || (f_start > 168.0) || (f_end < 132.0) ||
+        (f_end > 146.0)) {
+        fail("the tom-tom pitch sweep is out of range");
+    } else {
+        ok("the tom-tom sits about 1.7 semitones above the bass tom");
+    }
+    if ((t20 < 133) || (t20 > 181) || (t40 < 290) || (t40 > 392)) {
+        fail("the tom-tom envelope times are out of range");
+    } else {
+        ok("the tom-tom T20/T40 follow the shared engine");
+    }
+    if ((duration < 392) || (duration > 531)) {
+        fail("the tom-tom duration is out of range");
+    } else {
+        ok("the tom-tom duration follows the shared engine");
     }
 
     /* Cowbell. The measured one-shot is T20 82 ms, T40 150 ms and 202 ms
@@ -1800,6 +1878,8 @@ static int command_instruments(const char *dir)
         (write_voice_wav(dir, "low_conga", low_conga, conga_frames, fs) != 0) ||
         (write_voice_wav(dir, "high_conga", high_conga, conga_frames, fs)
          != 0) ||
+        (write_voice_wav(dir, "bass_tom", bass_tom, tom_frames, fs) != 0) ||
+        (write_voice_wav(dir, "tom_tom", tom_tom, tom_frames, fs) != 0) ||
         (write_voice_wav(dir, "cowbell", cowbell, cowbell_frames, fs) != 0) ||
         (write_voice_wav(dir, "rimshot", rimshot, rimshot_frames, fs) != 0) ||
         (write_voice_wav(dir, "claves", claves, claves_frames, fs) != 0) ||
@@ -1811,15 +1891,17 @@ static int command_instruments(const char *dir)
         printf("FAIL: could not write the voice WAV files to %s\n", dir);
         failures++;
     } else {
-        printf("ok  : wrote kick, snare, low_conga, high_conga, cowbell, "
-               "rimshot, claves, cymbal, closed_hat and open_hat WAVs to %s\n",
-               dir);
+        printf("ok  : wrote kick, snare, low_conga, high_conga, bass_tom, "
+               "tom_tom, cowbell, rimshot, claves, cymbal, closed_hat and "
+               "open_hat WAVs to %s\n", dir);
     }
 
     free(kick);
     free(snare);
     free(low_conga);
     free(high_conga);
+    free(bass_tom);
+    free(tom_tom);
     free(cowbell);
     free(rimshot);
     free(claves);
@@ -1953,6 +2035,8 @@ static int command_mixer(void)
         { KRYPTON_INSTR_OPEN_HAT, KRYPTON_VOLUME_GROUP_HI_HAT, "open hat" },
         { KRYPTON_INSTR_LOW_CONGA, KRYPTON_VOLUME_GROUP_TOM_CONGA, "low conga" },
         { KRYPTON_INSTR_HIGH_CONGA, KRYPTON_VOLUME_GROUP_TOM_CONGA, "high conga" },
+        { KRYPTON_INSTR_BASS_TOM, KRYPTON_VOLUME_GROUP_TOM_CONGA, "bass tom" },
+        { KRYPTON_INSTR_TOM_TOM, KRYPTON_VOLUME_GROUP_TOM_CONGA, "tom tom" },
         { KRYPTON_INSTR_RIMSHOT,
           KRYPTON_VOLUME_GROUP_RIMSHOT_COWBELL_CLAVES, "rimshot" },
         { KRYPTON_INSTR_CLAVES,

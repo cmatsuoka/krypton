@@ -14,6 +14,9 @@
  *   Conga:      sin(194 -> 183 Hz) * env over a 60 ms pitch sweep, plus a
  *               short low-passed noise attack that also carries the trigger
  *               bleed. The high conga is the same engine tuned up ~1.7 st.
+ *   Tom:        the congas' swept body without the noise attack, run through
+ *               the light clipping branch and bounded by the end gate. The
+ *               bass tom is the native tuning, the tom-tom ~1.7 st up.
  *   Cowbell:    the shared Ring2 bus (716/3826 Hz XOR plus dry) shaped by a
  *               short two-stage envelope, then bounded by a release fade.
  *   Rimshot:    a fixed 484 Hz sine clipped at full amplitude, mixed with a
@@ -65,6 +68,18 @@ static int32_t shaped_noise(struct kr55_voice *voice, struct kr55_env2 *env,
     shaped = kr55_mul_q30_q31(env_value, noise);
     return kr55_sat_i64_to_i32(kr55_mul_q31_gain(shaped,
                                                  voice->rattle_gain_q16));
+}
+
+/* Body-voice shaper: drive the body into the symmetric soft clip, then undo
+ * the table's 10x range with the voice scale. Used by the rimshot, the claves
+ * and the toms. */
+static int32_t clip_shaped_body(struct kr55_voice *voice, int32_t body)
+{
+    int64_t driven = kr55_mul_q31_gain(body, voice->shaper_drive_q16);
+    int64_t shaped = kr55_softclip_q31(driven);
+
+    return kr55_sat_i64_to_i32(kr55_mul_q31_gain(shaped,
+                                                 voice->shaper_scale_q16));
 }
 
 void kr55_engine_kick_trigger(struct kr55_voice *voice)
@@ -180,6 +195,33 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
     return kr55_sat_i64_to_i32(mixed);
 }
 
+/* The toms share the congas' switched Bridged-T circuit but have no pink-noise
+ * attack (that is conga-only) and use the circuit's light clipping branch. The
+ * body is a swept sine through the symmetric clip, and the end gate bounds the
+ * tail: the reference one-shot is trimmed while still at about -54 dB, so the
+ * exponential alone would ring far past the captured end. */
+void kr55_engine_tom_trigger(struct kr55_voice *voice)
+{
+    kr55_body_trigger(&voice->body);
+    kr55_end_gate_reset(&voice->gate);
+}
+
+int32_t kr55_engine_tom_process(struct kr55_voice *voice)
+{
+    int32_t body = kr55_body_process(&voice->body);
+    int32_t out = clip_shaped_body(voice, body);
+    int32_t gate = kr55_end_gate_process(&voice->gate,
+                                         kr55_env2_level(&voice->body.env));
+
+    out = kr55_mul_q30_q31(gate, out);
+
+    if (kr55_body_idle(&voice->body) && (voice->gate.idle != 0)) {
+        voice->active = 0;
+    }
+
+    return out;
+}
+
 void kr55_engine_cowbell_trigger(struct kr55_voice *voice)
 {
     kr55_env2_trigger(&voice->cowbell_env);
@@ -206,17 +248,6 @@ int32_t kr55_engine_cowbell_process(struct kr55_voice *voice,
     }
 
     return out;
-}
-
-/* Claves shaper: drive the body into the symmetric soft clip, then undo the
- * table's 10x range with the voice scale. */
-static int32_t clip_shaped_body(struct kr55_voice *voice, int32_t body)
-{
-    int64_t driven = kr55_mul_q31_gain(body, voice->shaper_drive_q16);
-    int64_t shaped = kr55_softclip_q31(driven);
-
-    return kr55_sat_i64_to_i32(kr55_mul_q31_gain(shaped,
-                                                 voice->shaper_scale_q16));
 }
 
 void kr55_engine_rimshot_trigger(struct kr55_voice *voice)

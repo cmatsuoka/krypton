@@ -346,10 +346,9 @@ void kr55_dc_block_init(struct kr55_dc_block *dc, uint32_t cutoff_hz,
 void kr55_dc_block_reset(struct kr55_dc_block *dc);
 int32_t kr55_dc_block_process(struct kr55_dc_block *dc, int32_t sample_q31);
 
-/* The engine an instrument uses. The bass drum, snare, the two congas, the
- * cowbell, the rimshot and the claves are wired in this phase; the remaining
- * voices get their engines in later phases and keep KR55_ENGINE_NONE until
- * then, so a trigger for them is ignored. */
+/* The engine an instrument uses. All twelve voices are wired: the bass drum,
+ * snare, cymbal, both hats, both congas, both toms, the cowbell, the rimshot
+ * and the claves. KR55_ENGINE_NONE remains for an out-of-range instrument. */
 enum kr55_engine {
     KR55_ENGINE_NONE = 0,
     KR55_ENGINE_KICK,
@@ -358,6 +357,7 @@ enum kr55_engine {
     KR55_ENGINE_CLOSED_HAT,
     KR55_ENGINE_OPEN_HAT,
     KR55_ENGINE_CONGA,
+    KR55_ENGINE_TOM,
     KR55_ENGINE_COWBELL,
     KR55_ENGINE_RIMSHOT,
     KR55_ENGINE_CLAVES
@@ -468,6 +468,8 @@ int32_t kr55_engine_snare_process(struct kr55_voice *voice,
 void kr55_engine_conga_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_conga_process(struct kr55_voice *voice,
                                   const struct kr55_bus_frame *bus);
+void kr55_engine_tom_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_tom_process(struct kr55_voice *voice);
 void kr55_engine_cowbell_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_cowbell_process(struct kr55_voice *voice,
                                     const struct kr55_bus_frame *bus);
