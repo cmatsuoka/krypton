@@ -50,21 +50,24 @@ static const uint32_t ring2_hz[2] = {
     716u, 3826u
 };
 
+/* Ring2 duties. They sit near 50 % (but not at it) because the measured
+ * cowbell has weak even harmonics and strong odd ones: a ~45 % pulse keeps
+ * the 3f1/3f2 lines (2148/11480 Hz) while suppressing the 2f lines that a
+ * narrow pulse would over-emphasise. The two duties differ so the dry mix
+ * keeps both fundamentals. */
 static const uint32_t ring2_duty_pct[2] = {
-    35u, 32u
+    45u, 43u
 };
 
-/* Ring2 dry/ring weights, relative to the measured dry1=0.8, dry2=1.0,
- * XOR=0.7. The whole set is scaled by 0.3 for headroom: the dry terms carry a
- * duty-asymmetry DC term that the 250 Hz high-pass then removes, so the
- * headroom that matters is the peak-to-mean excursion, which runs to about
- * 1.2 at unity scale. At 0.3 the filtered excursion peaks near 0.4 and never
- * clips; the global scale is absorbed by the cowbell VCA. The
- * product-of-signs form flips only the XOR term here; the fitted weights
- * absorb that sign. */
-#define RING2_DRY1 ((int32_t)(((int64_t)24 * Q30_ONE_I64) / 100))
-#define RING2_DRY2 ((int32_t)(((int64_t)30 * Q30_ONE_I64) / 100))
-#define RING2_XOR  ((int32_t)(((int64_t)21 * Q30_ONE_I64) / 100))
+/* Ring2 dry/ring weights. The relative fit is dry1 0.88, dry2 1.0, XOR 1.08;
+ * the absolute scale is ~0.22-0.27 so the filtered excursion has headroom and
+ * never saturates. The dry terms carry a duty-asymmetry DC term that the
+ * 250 Hz high-pass removes; the global scale is absorbed by the cowbell VCA.
+ * The product-of-signs form flips only the XOR term here, which the fitted
+ * weights absorb. */
+#define RING2_DRY1 ((int32_t)(((int64_t)22 * Q30_ONE_I64) / 100))
+#define RING2_DRY2 ((int32_t)(((int64_t)25 * Q30_ONE_I64) / 100))
+#define RING2_XOR  ((int32_t)(((int64_t)27 * Q30_ONE_I64) / 100))
 
 /* PolyBLEP correction at a pulse edge.
  *

@@ -122,6 +122,24 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0u, 700u,
         0, 0u,
         Q16_PERCENT(12), KR55_Q16_ONE
+    },
+    /* The cowbell is the shared Ring2 bus shaped by a short two-stage
+     * envelope and a release fade. The fit values below are the physical
+     * stages mapped through the microsecond helper (0.4x): 50 -> ~20 ms fast,
+     * 155 -> ~62 ms slow. The fast stage carries the peak and the slow stage
+     * 40 % keeps the two-tone ring. The gate closes once the envelope falls
+     * to 10 % of full scale, roughly 23 dB below the initial fast+slow sum,
+     * which puts the fade after T20; the 85 ms release fit (~34 ms through
+     * the helper) then supplies the measured T40 and the bounded tail. */
+    [KRYPTON_INSTR_COWBELL] = {
+        KR55_ENGINE_COWBELL,
+        0u, 0u, 0u,
+        50000u, 155000u, Q30_PERCENT(100), Q30_PERCENT(40), 2000u,
+        0,
+        0u, 0u, 0, 0,
+        0u, 0u,
+        Q30_PERCENT(10), 85000u,
+        0, KR55_Q16_ONE
     }
 };
 
@@ -196,6 +214,18 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                                 sample_rate);
         break;
 
+    case KR55_ENGINE_COWBELL:
+        kr55_env2_set_times(&voice->cowbell_env,
+                            config->env_fast_us, config->env_slow_us,
+                            config->env_fast_amp_q30,
+                            config->env_slow_amp_q30,
+                            sample_rate);
+        kr55_env2_set_attack(&voice->cowbell_env, config->env_attack_us,
+                             sample_rate);
+        kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
+                           config->gate_release_us, sample_rate);
+        break;
+
     default:
         break;
     }
@@ -237,6 +267,11 @@ void kr55_voice_trigger(struct kr55_voice *voice)
         kr55_engine_conga_trigger(voice);
         break;
 
+    case KR55_ENGINE_COWBELL:
+        voice->active = 1;
+        kr55_engine_cowbell_trigger(voice);
+        break;
+
     default:
         break;
     }
@@ -262,6 +297,10 @@ int32_t kr55_voice_process(struct kr55_voice *voice,
 
     case KR55_ENGINE_CONGA:
         out = kr55_engine_conga_process(voice, bus);
+        break;
+
+    case KR55_ENGINE_COWBELL:
+        out = kr55_engine_cowbell_process(voice, bus);
         break;
 
     default:

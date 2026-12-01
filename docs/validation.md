@@ -4,10 +4,10 @@ This report compares the library renders with the reference one-shot set. The
 reference set is kept outside the repository; the measurements below are
 recorded here as project data, without embedding or naming the source files.
 
-At this stage the **bass drum**, **snare** and both **congas** are implemented.
-The other eight KR-55 voices and the pattern engine are not yet wired, so this
-report covers these four body/noise voices in the current build. The report is
-updated as each later phase lands.
+At this stage the **bass drum**, **snare**, both **congas** and the **cowbell**
+are implemented. The other seven KR-55 voices and the pattern engine are not
+yet wired, so this report covers these five voices in the current build. The
+report is updated as each later phase lands.
 
 The reference measurements and the render use the same definitions on both
 sides. Nothing is peak-normalised for the envelope or spectral distances except
@@ -57,10 +57,11 @@ where explicitly stated.
 |---|---:|---:|---:|---:|---:|---:|
 | Bass drum | 54 / 54 (peak) | 50 / 42 | 166 / 162 | 365 / 391 | 1.58 | 0.070 |
 | Snare | 1349 / 1611 (centroid) | 76 / 75 | 126 / 129 | 210 / 211 | 2.92 | 0.302 |
+| Cowbell | 3721 / 3684 (centroid) | 82 / 81 | 150 / 137 | 202 / 215 | 3.05 | 0.082 |
 
-The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare is a
-broadband voice, so its centroid is the meaningful figure rather than a single
-noise peak.
+The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare and
+cowbell are broadband/multi-tone voices, so their centroid is the meaningful
+figure rather than a single noise peak.
 
 ### Snare octave bands
 
@@ -105,6 +106,22 @@ reference set contains only one conga one-shot, which is the low conga (194 →
 (about +1.7 semitones) and will be checked against a reference sample once one
 is available.
 
+### Cowbell octave bands
+
+| Band | Sample | Library |
+|---|---:|---:|
+| 0–200 Hz | 0.0 % | 0.0 % |
+| 200–800 Hz | 19.8 % | 20.7 % |
+| 800 Hz–3 kHz | 5.4 % | 5.3 % |
+| 3–8 kHz | 67.7 % | 66.9 % |
+| 8–22 kHz | 7.1 % | 7.1 % |
+
+The Ring2 two-tone balance now follows the reference closely. The 200–800 Hz
+share is 0.9 points high, the 3–8 kHz share 0.8 points low, and the air band
+matches. The earlier narrow-pulse Ring2 fit put too much energy in the 800
+Hz–3 kHz and 8–22 kHz bands; the near-half-cycle duties suppress those even
+harmonics.
+
 ## Spectral analysis
 
 - **Bass drum**: both sides are dominated by the 54–60 Hz body. The library's
@@ -112,6 +129,13 @@ is available.
   over the first 50 ms). The rendered tail is slightly longer at the −70 dB
   point (391 vs 365 ms), which is visible as the only material envelope
   difference.
+- **Cowbell**: the 716/3826 Hz fundamentals, the 3110/4542 Hz sum and
+  difference and the 2148/11480 Hz third harmonics are present. The
+  1/3-octave L1 is 0.082 and the centroid is close (3684 vs 3721 Hz). T20
+  matches (81 vs 82 ms); the release fade gives a shorter T40 and a longer
+  audible end than the capture (137/215 vs 150/202 ms), because a single
+  one-pole fade cannot reproduce both the reference's slower T20→T40 segment
+  and its steeper final drop.
 - **Snare body**: the tuned body sits at the expected 248 → 237 Hz. In the
   octave-band table the 200–800 Hz share (the body) is within two percentage
   points of the sample, and the 800 Hz–3 kHz share differs by 1.4 points.
@@ -138,6 +162,8 @@ directory is git-ignored):
   with a gap, repeated twice
 - `build/ab_kick_lr.wav`, `build/ab_snare_lr.wav` — stereo, reference in the
   left channel and render in the right
+- `build/ab_cowbell.wav`, `build/ab_cowbell_lr.wav` — the same two layouts for
+  the cowbell
 
 Both signals are peak-normalised to −1 dBFS. The render side is trimmed to its
 last nonzero sample, so the file length follows the gated tail of the current
@@ -158,8 +184,13 @@ build.
 - **Spectral distance**: the snare's 1/3-octave L1 is 0.302. Most of it comes
   from the low-band pedestal and the narrow body line rather than from a wrong
   noise colour; the octave-band table and the 3–8 kHz share are close.
-- **Not yet covered**: cymbal, closed/open hat, toms, rimshot, claves and
-  cowbell, plus the mixer and the pattern engine. Their voices still return
+- **Cowbell tail shape**: T40 is 13 ms early and the audible end is 13 ms late
+  against the reference. The capture's T20→T40 segment is slower and its final
+  drop steeper than a single one-pole release can match; the fitted fade is the
+  closest single-stage compromise, and the T20, centroid and octave bands
+  match.
+- **Not yet covered**: cymbal, closed/open hat, toms, rimshot and claves, plus
+  the mixer and the pattern engine. Their voices still return
   `KR55_ENGINE_NONE` and are silent.
 
 ## Reproduction
@@ -171,8 +202,8 @@ make check
 ```
 
 `krypton_test --instruments build` writes `build/kick.wav`,
-`build/snare.wav`, `build/low_conga.wav` and `build/high_conga.wav`; the A/B
-files in `build/` are then regenerated from those renders with the reference
-set supplied out of tree. The reference set, the
+`build/snare.wav`, `build/low_conga.wav`, `build/high_conga.wav` and
+`build/cowbell.wav`; the A/B files in `build/` are then regenerated from those
+renders with the reference set supplied out of tree. The reference set, the
 service material and the ROM dump stay out of the committed repository, as
 required by the project notes.

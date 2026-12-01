@@ -16,6 +16,8 @@
  *   Conga:      sin(194 -> 183 Hz) * env over a 60 ms pitch sweep, plus a
  *               short low-passed noise attack that also carries the trigger
  *               bleed. The high conga is the same engine tuned up ~1.7 st.
+ *   Cowbell:    the shared Ring2 bus (716/3826 Hz XOR plus dry) shaped by a
+ *               short two-stage envelope, then bounded by a release fade.
  *
  * All samples are Q31; envelope values and filter coefficients are Q30. All
  * products that cross formats go through 64-bit intermediates.
@@ -165,4 +167,32 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
     }
 
     return kr55_sat_i64_to_i32(mixed);
+}
+
+void kr55_engine_cowbell_trigger(struct kr55_voice *voice)
+{
+    kr55_env2_trigger(&voice->cowbell_env);
+    kr55_end_gate_reset(&voice->gate);
+}
+
+int32_t kr55_engine_cowbell_process(struct kr55_voice *voice,
+                                    const struct kr55_bus_frame *bus)
+{
+    int32_t source = (bus != 0) ? bus->ring2 : 0;
+    int32_t env = kr55_env2_process(&voice->cowbell_env);
+    int32_t gate;
+    int32_t out;
+
+    /* The envelope and its release fade both scale the shared Ring2 bus; the
+     * fade is what gives the sample its accelerating tail. */
+    out = kr55_mul_q30_q31(env, source);
+    gate = kr55_end_gate_process(&voice->gate,
+                                 kr55_env2_level(&voice->cowbell_env));
+    out = kr55_mul_q30_q31(gate, out);
+
+    if (kr55_env2_idle(&voice->cowbell_env) && (voice->gate.idle != 0)) {
+        voice->active = 0;
+    }
+
+    return out;
 }

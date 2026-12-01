@@ -335,14 +335,16 @@ void kr55_dc_block_init(struct kr55_dc_block *dc, uint32_t cutoff_hz,
 void kr55_dc_block_reset(struct kr55_dc_block *dc);
 int32_t kr55_dc_block_process(struct kr55_dc_block *dc, int32_t sample_q31);
 
-/* The engine an instrument uses. The bass drum, snare and the two congas are
- * wired in this phase; the remaining voices get their engines in later phases
- * and keep KR55_ENGINE_NONE until then, so a trigger for them is ignored. */
+/* The engine an instrument uses. The bass drum, snare, the two congas and the
+ * cowbell are wired in this phase; the remaining voices get their engines in
+ * later phases and keep KR55_ENGINE_NONE until then, so a trigger for them is
+ * ignored. */
 enum kr55_engine {
     KR55_ENGINE_NONE = 0,
     KR55_ENGINE_KICK,
     KR55_ENGINE_SNARE,
-    KR55_ENGINE_CONGA
+    KR55_ENGINE_CONGA,
+    KR55_ENGINE_COWBELL
 };
 
 /* One voice. The engines share the named fields rather than a union so the
@@ -362,6 +364,10 @@ struct kr55_voice {
      * shaping and the independent two-stage noise envelope. */
     struct kr55_env2 noise_env;
     struct kr55_biquad noise_hp;
+
+    /* Cowbell: the shared Ring2 bus shaped by its own two-stage envelope and
+     * bounded by the end gate. */
+    struct kr55_env2 cowbell_env;
 
     /* Snare asymmetric saturator bias removal, output roll-off and end fade.
      * The conga reuses noise_env/out_lp/rattle_gain for its low-passed noise
@@ -405,6 +411,9 @@ int32_t kr55_engine_snare_process(struct kr55_voice *voice,
 void kr55_engine_conga_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_conga_process(struct kr55_voice *voice,
                                   const struct kr55_bus_frame *bus);
+void kr55_engine_cowbell_trigger(struct kr55_voice *voice);
+int32_t kr55_engine_cowbell_process(struct kr55_voice *voice,
+                                    const struct kr55_bus_frame *bus);
 
 /* One context. The shared buses and the twelve voices live here; later phases
  * add the mixer and sequencer state. */

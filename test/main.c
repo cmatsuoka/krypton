@@ -1251,6 +1251,29 @@ static double voice_pitch(const int16_t *buf, size_t frames, uint32_t fs,
     return best_f;
 }
 
+/* Magnitude of one frequency in a voice buffer, using the first `n` frames. */
+static double voice_bin(const int16_t *buf, size_t frames, uint32_t fs,
+                        size_t n, double freq)
+{
+    double *x;
+    double mag;
+    size_t i;
+
+    if ((buf == 0) || (n > frames)) {
+        return 0.0;
+    }
+    x = (double *)malloc(n * sizeof(double));
+    if (x == 0) {
+        return 0.0;
+    }
+    for (i = 0u; i < n; i++) {
+        x[i] = (double)buf[i * 2u] / 32768.0;
+    }
+    mag = bin_magnitude(x, n, freq, (double)fs);
+    free(x);
+    return mag;
+}
+
 static int16_t *render_voice(krypton_instr instr, size_t frames, uint32_t fs)
 {
     krypton_context ctx = krypton_create_context(fs);
@@ -1292,11 +1315,13 @@ static int command_instruments(const char *dir)
     const size_t kick_frames = (size_t)fs * 3u / 2u;
     const size_t snare_frames = (size_t)fs * 6u / 10u;
     const size_t conga_frames = (size_t)fs * 6u / 10u;
+    const size_t cowbell_frames = (size_t)fs * 4u / 10u;
     int16_t *kick = render_voice(KRYPTON_INSTR_BASS_DRUM, kick_frames, fs);
     int16_t *snare = render_voice(KRYPTON_INSTR_SNARE, snare_frames, fs);
     int16_t *low_conga = render_voice(KRYPTON_INSTR_LOW_CONGA, conga_frames, fs);
     int16_t *high_conga = render_voice(KRYPTON_INSTR_HIGH_CONGA,
                                        conga_frames, fs);
+    int16_t *cowbell = render_voice(KRYPTON_INSTR_COWBELL, cowbell_frames, fs);
     double peak;
     long t20;
     long t40;
@@ -1304,12 +1329,14 @@ static int command_instruments(const char *dir)
     double f_start;
     double f_end;
 
-    if ((kick == 0) || (snare == 0) || (low_conga == 0) || (high_conga == 0)) {
+    if ((kick == 0) || (snare == 0) || (low_conga == 0) || (high_conga == 0) ||
+        (cowbell == 0)) {
         printf("FAIL: could not render the implemented voices\n");
         free(kick);
         free(snare);
         free(low_conga);
         free(high_conga);
+        free(cowbell);
         failures++;
         return 1;
     }
@@ -1462,22 +1489,69 @@ static int command_instruments(const char *dir)
         ok("the high conga duration follows the shared engine");
     }
 
+    /* Cowbell. The measured one-shot is T20 82 ms, T40 150 ms and 202 ms
+     * long; the two-stage envelope sets T20 and the release fade supplies the
+     * accelerating tail. */
+    voice_envelope_marks(cowbell, cowbell_frames, fs, 2u, &peak, &t20, &t40,
+                         &duration);
+    printf("cowbell  : T20 %ld ms, T40 %ld ms, duration %ld ms\n",
+           t20, t40, duration);
+    if (peak <= 0.01) {
+        fail("the cowbell rendered silence");
+    } else {
+        ok("the cowbell produces a signal");
+    }
+    if ((t20 < 70) || (t20 > 95)) {
+        fail("the cowbell T20 is out of range");
+    } else {
+        ok("the cowbell T20 matches the measured one-shot");
+    }
+    if ((t40 < 127) || (t40 > 172)) {
+        fail("the cowbell T40 is out of range");
+    } else {
+        ok("the cowbell T40 matches the measured one-shot");
+    }
+    if ((duration < 172) || (duration > 232)) {
+        fail("the cowbell duration is out of range");
+    } else {
+        ok("the cowbell release fade bounds the tail");
+    }
+
+    {
+        size_t window = (size_t)fs / 20u;
+        double p3826 = voice_bin(cowbell, cowbell_frames, fs, window, 3826.0);
+        double p716 = voice_bin(cowbell, cowbell_frames, fs, window, 716.0);
+        double p4542 = voice_bin(cowbell, cowbell_frames, fs, window, 4542.0);
+        double p3110 = voice_bin(cowbell, cowbell_frames, fs, window, 3110.0);
+        double p2148 = voice_bin(cowbell, cowbell_frames, fs, window, 2148.0);
+
+        if ((p3826 <= 0.0) || (p716 < 0.5 * p3826) ||
+            (p4542 < 0.3 * p3826) || (p3110 < 0.3 * p3826) ||
+            (p2148 < 0.1 * p3826)) {
+            fail("the cowbell does not carry the Ring2 two-tone partial set");
+        } else {
+            ok("the cowbell carries the 716/3826 dry and ring partials");
+        }
+    }
+
     if ((write_voice_wav(dir, "kick", kick, kick_frames, fs) != 0) ||
         (write_voice_wav(dir, "snare", snare, snare_frames, fs) != 0) ||
         (write_voice_wav(dir, "low_conga", low_conga, conga_frames, fs) != 0) ||
         (write_voice_wav(dir, "high_conga", high_conga, conga_frames, fs)
-         != 0)) {
+         != 0) ||
+        (write_voice_wav(dir, "cowbell", cowbell, cowbell_frames, fs) != 0)) {
         printf("FAIL: could not write the voice WAV files to %s\n", dir);
         failures++;
     } else {
-        printf("ok  : wrote kick, snare, low_conga and high_conga WAVs to "
-               "%s\n", dir);
+        printf("ok  : wrote kick, snare, low_conga, high_conga and cowbell "
+               "WAVs to %s\n", dir);
     }
 
     free(kick);
     free(snare);
     free(low_conga);
     free(high_conga);
+    free(cowbell);
     return failures == 0 ? 0 : 1;
 }
 
@@ -1542,8 +1616,8 @@ static void usage(const char *program)
            "  --env              verify the two-stage envelope against its model\n"
            "  --gate             verify the end gate opens, closes and idles\n"
            "  --body             verify the swept body model and the resonator\n"
-           "  --instruments [dir] render and check the bass drum, snare and congas\n"
-           "                     (default dir: build)\n"
+           "  --instruments [dir] render and check the bass drum, snare, congas\n"
+           "                     and cowbell (default dir: build)\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
            "  --help             this text\n");
