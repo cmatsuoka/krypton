@@ -397,6 +397,7 @@ struct kr55_voice {
     uint8_t instr;          /* krypton_instr */
     uint8_t engine;         /* enum kr55_engine */
     uint8_t active;
+    uint8_t group;          /* panel volume group, fixed per instrument */
 
     /* Body voices: the swept sine oscillator and its two-stage envelope. */
     struct kr55_body body;

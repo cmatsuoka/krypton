@@ -354,6 +354,7 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
 
     memset(voice, 0, sizeof(*voice));
     voice->instr = (uint8_t)instr;
+    voice->group = (uint8_t)kr55_mixer_group_for_instr(instr);
 
     if (instr >= KRYPTON_INSTR_COUNT) {
         voice->engine = KR55_ENGINE_NONE;

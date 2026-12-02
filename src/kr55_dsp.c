@@ -130,7 +130,7 @@ void kr55_env2_trigger(struct kr55_env2 *env)
      * restarts from zero; the end-gate input (kr55_env2_level) is not
      * affected by the ramp. */
     env->fast = Q30_ONE;
-    env->slow = Q30_ONE;
+    env->slow = (env->slow_amp != 0) ? Q30_ONE : 0;
     env->attack = 0;
     env->level = kr55_sat_add_q30(env->fast_amp, env->slow_amp);
 }
@@ -148,11 +148,18 @@ int32_t kr55_env2_process(struct kr55_env2 *env)
      * instead of stalling there; kr55_env2_idle() relies on this. */
     dec = kr55_mul_q30(env->fast, env->fast_coef);
     env->fast = (dec == 0) ? 0 : env->fast - dec;
-    dec = kr55_mul_q30(env->slow, env->slow_coef);
-    env->slow = (dec == 0) ? 0 : env->slow - dec;
-
     fast_term = kr55_mul_q30(env->fast, env->fast_amp);
-    slow_term = kr55_mul_q30(env->slow, env->slow_amp);
+
+    /* A zero slow amplitude is a single-stage envelope (the metallic and hat
+     * VCAs): the slow state stays zero, so skip its decay and output multiply
+     * entirely. */
+    if (env->slow_amp != 0) {
+        dec = kr55_mul_q30(env->slow, env->slow_coef);
+        env->slow = (dec == 0) ? 0 : env->slow - dec;
+        slow_term = kr55_mul_q30(env->slow, env->slow_amp);
+    } else {
+        slow_term = 0;
+    }
 
     /* The attack ramp climbs toward unity; once the increment rounds away the
      * ramp is done and pins to exact unity so it cannot linger below. */

@@ -133,16 +133,20 @@ static unsigned int bus_need_for_engine(uint8_t engine)
 /* The buses needed by the voices that are active at the start of the call.
  * Triggers are not allowed to run concurrently with krypton_process(), so no
  * voice can become active mid-buffer and this is an upper bound throughout. */
-static unsigned int context_bus_need(const struct kr55_context_s *ctx)
+static unsigned int context_bus_need(const struct kr55_context_s *ctx,
+                                     unsigned int *active_count)
 {
     unsigned int need = 0u;
+    unsigned int active = 0u;
     unsigned int v;
 
     for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
         if (ctx->voices[v].active != 0) {
+            active++;
             need |= bus_need_for_engine(ctx->voices[v].engine);
         }
     }
+    *active_count = active;
     return need;
 }
 
@@ -150,6 +154,7 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
     unsigned int bus_need;
+    unsigned int active;
     size_t i;
     unsigned int v;
 
@@ -167,7 +172,14 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
         return;
     }
 
-    bus_need = context_bus_need(ctx);
+    bus_need = context_bus_need(ctx, &active);
+
+    /* No voice is active and the sequencer cannot start one mid-buffer, so
+     * the whole call is silence. Skip the per-sample work entirely. */
+    if ((active == 0u) && (ctx->sequencer.running == 0u)) {
+        clear_stereo(stereo_out, frames);
+        return;
+    }
 
     /* The engine is mono: the voices sum into six group buses, the panel
      * gains scale each group, and the same master-scaled sample is written to
@@ -183,7 +195,7 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
          * a bus this buffer did not generate. */
         if (ctx->sequencer.running != 0u) {
             if (kr55_pattern_tick(ctx) != 0u) {
-                bus_need = context_bus_need(ctx);
+                bus_need = context_bus_need(ctx, &active);
             }
         }
 
@@ -191,8 +203,7 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
 
         for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
             if (ctx->voices[v].active != 0) {
-                unsigned int group = kr55_mixer_group_for_instr(
-                    (krypton_instr)ctx->voices[v].instr);
+                unsigned int group = ctx->voices[v].group;
 
                 group_sum[group] +=
                     (int64_t)kr55_voice_process(&ctx->voices[v], &bus);
