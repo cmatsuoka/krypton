@@ -191,11 +191,15 @@ static uint32_t body_inc(const struct kr55_body *body)
     int64_t span;
 
     if (body->pitch == 0) {
-        return body->inc_end;
+        return body->inc_end +
+               (uint32_t)(((int64_t)body->inc_overshoot *
+                           (int64_t)body->overshoot) >> 30);
     }
     span = (int64_t)body->inc_start - (int64_t)body->inc_end;
 
-    return (uint32_t)((int64_t)body->inc_end + ((span * body->pitch) >> 30));
+    return (uint32_t)((int64_t)body->inc_end + ((span * body->pitch) >> 30) +
+                      (((int64_t)body->inc_overshoot *
+                        (int64_t)body->overshoot) >> 30));
 }
 
 void kr55_body_init(struct kr55_body *body,
@@ -206,6 +210,7 @@ void kr55_body_init(struct kr55_body *body,
                     uint32_t attack_us, uint32_t sample_rate)
 {
     body->osc.phase = 0;
+    body->start_phase = 0;
     body->inc_end = hz_to_inc(f_end_hz, sample_rate);
 
     if (pitch_us == 0u) {
@@ -226,6 +231,14 @@ void kr55_body_init(struct kr55_body *body,
     body->sub_ratio_q16 = 0;
     body->bend_len = 0;
     body->bend_pos = 0;
+    body->inc_overshoot = 0;
+    body->overshoot = 0;
+    body->overshoot_coef = 0;
+}
+
+void kr55_body_set_start_phase(struct kr55_body *body, uint32_t phase)
+{
+    body->start_phase = phase & KR55_PHASE_MASK;
 }
 
 void kr55_body_set_sub(struct kr55_body *body, int32_t gain_q16,
@@ -246,12 +259,25 @@ void kr55_body_set_bend(struct kr55_body *body, uint32_t bend_us,
     }
 }
 
+void kr55_body_set_overshoot(struct kr55_body *body, uint32_t hz,
+                             uint32_t tau_us, uint32_t sample_rate)
+{
+    if ((hz == 0u) || (tau_us == 0u)) {
+        body->inc_overshoot = 0;
+        body->overshoot_coef = 0;
+        return;
+    }
+    body->inc_overshoot = hz_to_inc(hz, sample_rate);
+    body->overshoot_coef = kr55_one_pole_coef_us(tau_us, sample_rate);
+}
+
 void kr55_body_trigger(struct kr55_body *body)
 {
-    body->osc.phase = 0;
+    body->osc.phase = body->start_phase;
     body->sub_osc.phase = 0;
     body->bend_pos = 0;
     body->pitch = Q30_ONE;
+    body->overshoot = Q30_ONE;
     kr55_env2_trigger(&body->env);
 }
 
@@ -314,6 +340,12 @@ int32_t kr55_body_process(struct kr55_body *body)
         (body->pitch_coef != 0)) {
         dec = kr55_mul_q30(body->pitch, body->pitch_coef);
         body->pitch = (dec == 0) ? 0 : body->pitch - dec;
+    }
+
+    /* The optional strike overshoot decays on its own short time constant. */
+    if ((body->overshoot != 0) && (body->overshoot_coef != 0)) {
+        dec = kr55_mul_q30(body->overshoot, body->overshoot_coef);
+        body->overshoot = (dec == 0) ? 0 : body->overshoot - dec;
     }
 
     return kr55_mul_q30_q31(env, sine);

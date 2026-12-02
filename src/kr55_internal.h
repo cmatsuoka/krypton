@@ -143,6 +143,7 @@ uint8_t kr55_env2_idle(const struct kr55_env2 *env);
  * the fixed-pitch voices (rimshot, claves) use. */
 struct kr55_body {
     struct kr55_osc osc;
+    uint32_t start_phase;   /* phase loaded at trigger, 0 = zero crossing */
     uint32_t inc_start;     /* phase increment at trigger */
     uint32_t inc_end;       /* settled phase increment */
     int32_t pitch;          /* Q30 sweep state, 1.0 -> 0 */
@@ -159,6 +160,13 @@ struct kr55_body {
      * keeps the one-pole exponential sweep every other body voice uses. */
     uint32_t bend_len;      /* sweep length in samples, 0 = exponential */
     uint32_t bend_pos;      /* elapsed samples in the bend */
+    /* Optional fast pitch overshoot at the strike, added on top of the sweep
+     * and decaying on its own short time constant. The bass tom uses it to
+     * start the first cycles above the swept pitch, which is the captured
+     * bright attack; every other body voice leaves it at zero. */
+    uint32_t inc_overshoot; /* extra phase increment at trigger */
+    int32_t overshoot;      /* Q30 state, 1.0 -> 0 */
+    int32_t overshoot_coef; /* Q30 one-pole rate */
 };
 
 void kr55_body_init(struct kr55_body *body,
@@ -168,10 +176,13 @@ void kr55_body_init(struct kr55_body *body,
                     int32_t fast_amp_q30, int32_t slow_amp_q30,
                     uint32_t attack_us, uint32_t sample_rate);
 void kr55_body_trigger(struct kr55_body *body);
+void kr55_body_set_start_phase(struct kr55_body *body, uint32_t phase);
 void kr55_body_set_sub(struct kr55_body *body, int32_t gain_q16,
                        int32_t ratio_q16);
 void kr55_body_set_bend(struct kr55_body *body, uint32_t bend_us,
                         uint32_t sample_rate);
+void kr55_body_set_overshoot(struct kr55_body *body, uint32_t hz,
+                             uint32_t tau_us, uint32_t sample_rate);
 int32_t kr55_body_process(struct kr55_body *body);
 uint8_t kr55_body_idle(const struct kr55_body *body);
 

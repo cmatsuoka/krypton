@@ -63,7 +63,7 @@ where explicitly stated.
 | Cymbal | — | 156 / 152 | 457 / 501 | 1056 / 1137 | 3.64 | 0.186 |
 | Closed hat | — | 62 / 61 | 94 / 85 | 106 / 99 | 1.27 | 0.278 |
 | Open hat | — | 225 / 239 | 275 / 277 | 303 / 321 | 1.19 | 0.297 |
-| Tom (bass) | 194 / 163 (centroid) | 158 / 162 | 342 / 336 | 464 / 470 | 0.92 | 0.074 |
+| Tom (bass) | 194 / 163 (centroid) | 158 / 147 | 342 / 331 | 464 / 466 | 0.88 | 0.072 |
 | High conga | 192 / 191 (centroid) | 108 / 107 | 231 / 231 | 281 / 281 | 1.12 | 0.009 |
 | Tom-tom | 592 / 494 (centroid) | 44 / 117 | 351 / 299 | 710 / 726 | 3.27 | 0.768 |
 
@@ -166,19 +166,22 @@ and keeps its natural envelope with no gate.
 The two toms use the same switched Bridged-T engine as the congas, without the
 conga-only pink-noise attack and through the circuit's light clipping branch.
 Measured with the same 2 ms harness envelope, the bass tom
-sweeps 147.0 → 126.5 Hz (reference 147 → 127 Hz) with T20/T40 162/336 ms and a
-470 ms audible end, against the sound model's 144/327 ms and 469 ms targets;
+sweeps 147.0 → 126.5 Hz (reference 147 → 127 Hz) with T20/T40 147/331 ms and a
+466 ms audible end, against the sound model's 144/327 ms and 469 ms targets;
 the bass tom is inside the plan's ±15 % tom tolerance. The light clip adds the
-measured ~6 % attack third harmonic, and the 99.8 % of energy below 200 Hz
-matches the capture. The 10 ms envelope distance is 0.92 dB and the 1/3-octave
-spectral L1 is 0.074.
+measured attack third harmonic, and the 99.8 % of energy below 200 Hz matches
+the capture. The 10 ms envelope distance is 0.88 dB and the 1/3-octave spectral
+L1 is 0.072.
 
-The bass tom's peak and centroid differ from the capture because the reference
-onset carries a broadband trigger click that the smooth body attack does not
-reproduce: the reference's 50 ms centroid is 194 Hz against the library's
-163 Hz even though the body and harmonics match. This is treated as a capture
-onset artifact, like the snare's low-frequency pedestal; no separate trigger
-burst is used.
+The captured strike is not a clean sine onset: its first cycle runs above the
+swept pitch and carries a bright 200–700 Hz transient, which the spectrogram
+shows as a higher-frequency attack. The render reproduces it on the body itself
+with a 240 Hz / 0.8 ms pitch overshoot, a 0.20-cycle start phase and a 0.27 ms
+amplitude ramp. The 3 ms octave-band split is 0.44 / 0.51 / 0.05 against the
+capture's 0.45 / 0.50 / 0.05 (0–200 / 200–400 / 400–700 Hz), and the first-cycle
+peak time matches. The 50 ms centroid stays at 163 Hz against the capture's
+194 Hz because the recording also contains a very-broadband trigger edge above
+this band; the coherent 200–700 Hz part is what the model carries.
 
 The tom-tom is calibrated to its own factory tom-tom capture. The capture is a
 two-mode resonance: its attack reads ~219.5 Hz, its settled pitch reads between

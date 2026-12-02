@@ -16,9 +16,10 @@
  *               The high conga reuses the engine at 176 -> 166 Hz and bounds
  *               its trimmed reference tail with the shared end gate.
  *   Tom:        the congas' swept body run through the light clipping branch,
- *               plus (tom-tom only) a red noise bed from the shared noise bus
- *               with its own long two-stage envelope, bounded by an end gate
- *               that follows the louder of body and noise. The bass tom is the native tuning;
+ *               plus (bass tom) a short strike pitch overshoot for the bright
+ *               first cycles, and (tom-tom only) a red noise bed from the
+ *               shared noise bus with its own long two-stage envelope, bounded
+ *               by an end gate that follows the louder of body and noise. The bass tom is the native tuning;
  *               the tom-tom is the higher switch position, calibrated to its
  *               own capture.
  *   Cowbell:    the shared Ring2 bus (716/3826 Hz XOR plus dry) shaped by a
@@ -218,8 +219,9 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
 
 /* The toms share the congas' switched Bridged-T circuit but use the circuit's
  * light clipping branch. The body is a swept sine through the symmetric clip.
- * The bass tom is a clean body; the tom-tom capture additionally carries a
- * red noise bed that tracks the strike (a fast click over a long tail), so
+ * The bass tom adds its strike as a fast pitch overshoot on the body itself;
+ * the tom-tom capture additionally carries a red noise bed that tracks the
+ * strike (a fast click over a long tail), so
  * the tom voice reads the shared red-noise bus through a high-pass and a
  * low-pass, shaped by its own two-stage envelope. The noise gain is
  * zero on the bass tom, which disables that path. The end gate follows the

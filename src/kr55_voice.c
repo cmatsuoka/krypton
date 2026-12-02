@@ -79,6 +79,9 @@ struct kr55_voice_config {
     int32_t sub_gain_q16;       /* body sub-oscillator mix, tom-tom only */
     int32_t sub_ratio_q16;      /* body sub-oscillator frequency ratio (Q16) */
     uint32_t pitch_bend_us;     /* quadratic pitch-glide length, 0 = one-pole */
+    uint32_t start_phase;       /* body phase loaded at trigger, 28-bit */
+    uint32_t overshoot_hz;      /* extra strike pitch, 0 = off */
+    uint32_t overshoot_us;      /* strike pitch decay time constant */
 };
 
 /* The bass drum: a 59 -> 54 Hz body over ~25 ms with one ~48 ms decay stage
@@ -224,21 +227,29 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
      * 154 -> 126 Hz over a long
      * ~80 ms pitch glide (the diode branch keeps the pitch high while the
      * amplitude is large, so the measured glide is much slower than the
-     * congas' 60 ms), with one ~76 ms decay. The circuit's light clipping
-     * branch (the 3M2 diode network) bends only the top of the attack
-     * waveform: a 1x drive adds the measured ~6 % third harmonic while it
-     * stays clean once the amplitude has fallen. The end gate bounds the tail
-     * where the reference one-shot is trimmed (still at about -54 dB). */
+     * congas' 60 ms), with one ~76 ms decay. The captured strike is abrupt
+     * and bright: the first cycle runs above the swept pitch, so a short
+     * 240 Hz overshoot decaying over 0.8 ms is added at the trigger, the
+     * oscillator starts a fifth of a cycle in, and the amplitude ramp is
+     * shortened to 0.27 ms. Together they reproduce the capture's fast first
+     * excursion and its 200-700 Hz attack energy without a separate noise
+     * burst. The circuit's light clipping branch (the 3M2 diode network)
+     * bends only the top of the attack waveform, so it stays clean once the
+     * amplitude has fallen. The end gate bounds the tail where the reference
+     * one-shot is trimmed (still at about -54 dB). */
     [KRYPTON_INSTR_BASS_TOM] = {
         KR55_ENGINE_TOM,
         154u, 126u, 80000u,
-        190000u, 190000u, Q30_PERCENT(90), Q30_PERCENT(10), 800u,
+        190000u, 190000u, Q30_PERCENT(90), Q30_PERCENT(10), 270u,
         Q16_PERCENT(100),
         0u, 0u, 0, 0,
         0u, 0u,
         (int32_t)(((int64_t)3200 * KR55_Q30_ONE) / 1000000), 38000u,
         0, KR55_Q16_ONE,
-        Q16_PERCENT(100), Q16_PERCENT(13)
+        Q16_PERCENT(100), Q16_PERCENT(13),
+        .start_phase = 0x03200000u,
+        .overshoot_hz = 240u,
+        .overshoot_us = 800u
     },
     /* The tom-tom is the same circuit and engine, calibrated to a factory
      * tom-tom capture. The capture is not a clean tone: its ~200 Hz energy is
@@ -357,9 +368,12 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                    config->env_fast_us, config->env_slow_us,
                    config->env_fast_amp_q30, config->env_slow_amp_q30,
                    config->env_attack_us, sample_rate);
+    kr55_body_set_start_phase(&voice->body, config->start_phase);
     kr55_body_set_sub(&voice->body, config->sub_gain_q16,
                       config->sub_ratio_q16);
     kr55_body_set_bend(&voice->body, config->pitch_bend_us, sample_rate);
+    kr55_body_set_overshoot(&voice->body, config->overshoot_hz,
+                            config->overshoot_us, sample_rate);
 
     switch (engine) {
     case KR55_ENGINE_CYMBAL:
