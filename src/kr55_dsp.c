@@ -221,21 +221,88 @@ void kr55_body_init(struct kr55_body *body,
     kr55_env2_set_times(&body->env, fast_us, slow_us,
                         fast_amp_q30, slow_amp_q30, sample_rate);
     kr55_env2_set_attack(&body->env, attack_us, sample_rate);
+    body->sub_osc.phase = 0;
+    body->sub_gain_q16 = 0;
+    body->sub_ratio_q16 = 0;
+    body->bend_len = 0;
+    body->bend_pos = 0;
+}
+
+void kr55_body_set_sub(struct kr55_body *body, int32_t gain_q16,
+                       int32_t ratio_q16)
+{
+    body->sub_gain_q16 = gain_q16;
+    body->sub_ratio_q16 = ratio_q16;
+}
+
+void kr55_body_set_bend(struct kr55_body *body, uint32_t bend_us,
+                        uint32_t sample_rate)
+{
+    body->bend_len = (uint32_t)(((uint64_t)bend_us * (uint64_t)sample_rate) /
+                                1000000u);
+    body->bend_pos = 0;
+    if (body->bend_len == 0u) {
+        body->bend_len = 0u;
+    }
 }
 
 void kr55_body_trigger(struct kr55_body *body)
 {
     body->osc.phase = 0;
+    body->sub_osc.phase = 0;
+    body->bend_pos = 0;
     body->pitch = Q30_ONE;
     kr55_env2_trigger(&body->env);
 }
 
+/* Quadratic bend: inc = end + (start-end)*(1 - (pos/len)^2), i.e. the
+ * frequency holds near the start and then drops faster. */
+static uint32_t body_bend_inc(const struct kr55_body *body)
+{
+    int64_t span = (int64_t)body->inc_start - (int64_t)body->inc_end;
+    int64_t len = (int64_t)body->bend_len;
+    int64_t num;
+    int64_t den;
+
+    if ((body->bend_len == 0u) || (body->bend_pos >= body->bend_len)) {
+        return body->inc_end;
+    }
+    num = (int64_t)(body->bend_len - body->bend_pos)
+        * (int64_t)(body->bend_len + body->bend_pos);
+    den = len * len;
+    return (uint32_t)((int64_t)body->inc_end + (span * num) / den);
+}
+
 int32_t kr55_body_process(struct kr55_body *body)
 {
-    uint32_t inc = body_inc(body);
+    uint32_t inc;
     int32_t sine = kr55_q15_to_q31(kr55_sine_interp(body->osc.phase));
     int32_t env = kr55_env2_process(&body->env);
     int32_t dec;
+
+    if (body->bend_len != 0u) {
+        inc = body_bend_inc(body);
+        if (body->bend_pos < body->bend_len) {
+            body->bend_pos++;
+        }
+    } else {
+        inc = body_inc(body);
+    }
+
+    /* Optional sub-octave at half the swept pitch, mixed before the envelope
+     * so it follows the same decay. The gain is zero for every body voice
+     * except the tom-tom, so this block is skipped elsewhere. */
+    if (body->sub_gain_q16 != 0) {
+        int32_t sub = kr55_q15_to_q31(kr55_sine_interp(body->sub_osc.phase));
+        uint32_t sub_inc = (uint32_t)(((int64_t)inc *
+                                       (int64_t)body->sub_ratio_q16) >> 16);
+
+        sub = kr55_sat_i64_to_i32(kr55_mul_q31_gain(sub,
+                                                    body->sub_gain_q16));
+        sine = kr55_sat_i64_to_i32((int64_t)sine + (int64_t)sub);
+        body->sub_osc.phase = (body->sub_osc.phase + sub_inc)
+                            & KR55_PHASE_MASK;
+    }
 
     body->osc.phase = (body->osc.phase + inc) & KR55_PHASE_MASK;
 
@@ -243,7 +310,8 @@ int32_t kr55_body_process(struct kr55_body *body)
      * widened inside kr55_mul_q30, and a tail that rounds to zero snaps shut
      * so the sweep finishes exactly. A zero rate or a settled sweep means no
      * more work. */
-    if ((body->pitch != 0) && (body->pitch_coef != 0)) {
+    if ((body->bend_len == 0u) && (body->pitch != 0) &&
+        (body->pitch_coef != 0)) {
         dec = kr55_mul_q30(body->pitch, body->pitch_coef);
         body->pitch = (dec == 0) ? 0 : body->pitch - dec;
     }

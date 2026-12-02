@@ -64,6 +64,8 @@ where explicitly stated.
 | Closed hat | — | 62 / 61 | 94 / 85 | 106 / 99 | 1.27 | 0.278 |
 | Open hat | — | 225 / 239 | 275 / 277 | 303 / 321 | 1.19 | 0.297 |
 | Tom (bass) | 194 / 163 (centroid) | 158 / 162 | 342 / 336 | 464 / 470 | 0.92 | 0.074 |
+| High conga | 192 / 191 (centroid) | 108 / 107 | 231 / 231 | 281 / 281 | 1.12 | 0.009 |
+| Tom-tom | 592 / 494 (centroid) | 44 / 117 | 351 / 299 | 710 / 726 | 3.27 | 0.768 |
 
 The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare,
 cowbell, rimshot, claves and tom are broadband/multi-tone voices, so their
@@ -73,6 +75,37 @@ and Spec L1 columns are the same 10 ms envelope and 1/3-octave distances defined
 above. The open hat's T20 is the same-method RMS value (225 ms); the summary's
 184 ms uses a waveform-peak reference. Its T40 is reported for the record but
 not gated by the test, because the capture's trim sets it.
+
+The high conga and tom-tom rows use their factory one-shots. The high conga is
+essentially identical on every metric. The tom-tom's raw T20 is the capture's
+broadband click rather than a body measurement; its body decay agrees with the
+bass tom and its octave-band split matches the capture (see the Toms section).
+
+### Calibrated voice tolerance
+
+Relative differences (`|lib − ref| / ref`) for the metrics above:
+
+| Metric | High conga ref → lib | Diff | Tom-tom ref → lib | Diff |
+|---|---:|---:|---:|---:|
+| Start pitch | 173.5 → 172.5 Hz | 0.6 % | 219.5 → 226.5 Hz | 3.2 % |
+| Settled pitch | 166.5 → 166.5 Hz | 0.0 % | 191 → 184 Hz† | 3.7 % |
+| T20 | 108 → 108 ms | 0.0 % | 44 → 131 ms* | — |
+| T40 | 231 → 231 ms | 0.0 % | 351 → 299 ms | 14.8 % |
+| Audible end | 281 → 281 ms | 0.0 % | 710 → 726 ms | 2.3 % |
+| 50 ms centroid | 192 → 191 Hz | 0.5 % | 592 → 494 Hz | 16.6 % |
+| 0–200 Hz share | 99.9 → 99.9 % | 0.0 % | 24.8 → 27.6 % | 11.3 % |
+| 200–800 Hz share | 0.1 → 0.1 % | 0.0 % | 75.0 → 72.1 % | 3.9 % |
+| >1 kHz share | 0.00 → 0.00 % | — | 0.454 → 0.470 % | 3.5 % |
+
+*The tom-tom's raw T20 is the capture's click. †Settled pitch is the body
+track; the harness reports 172 Hz from the weak body plus the bed. High conga
+is inside 5 % on every metric. Tom-tom is inside 5 % on start and settled
+pitch, end, the 200–800 Hz share and the >1 kHz share. The 0–200 Hz share is
+11.3 % high and T40 is 14.8 % short (the quadratic bend and the deliberately
+quiet body spread the energy lower and let the tail cross −40 dB sooner); the
+50 ms centroid is 16.6 % low. The 1/3-octave distance falls to 0.77 and the
+remaining difference is the capture's two-mode ~280–320 Hz partials and bright
+click, not the pitch bend or the bed.
 
 ### Snare octave bands
 
@@ -110,15 +143,25 @@ Hz) with T20/T40 99/205 ms and a 373 ms audible end, against the sound model's
 tolerance. The conga's low-passed noise attack keeps the high band negligible,
 matching the sample; a separate spectral-distance row is not recorded yet.
 
-The high conga is calibrated to its own reference one-shot. That reference is
-synthetic rather than a factory capture, but it was checked against the
-original high-conga sample and is timbrally close. It sweeps 190.5 → 180 Hz by
-the harness method (its high-passed tail reads T20 108 ms, T40 218 ms and a
-224 ms end, after removing the capture's DC pedestal). The render sweeps
-190.5 → 180.5 Hz with T20/T40 111/219 ms and a 225 ms audible end. The high
-conga is therefore gated: its reference is trimmed while the tail is still
-audible, and the shared end gate closes at 1.1 % with a short release. The low
-conga keeps its natural envelope with no gate.
+The high conga is now calibrated to a factory high-conga one-shot. The capture
+is a clean single tone that sweeps 173.5 → 166.5 Hz (172 → 164 Hz by a
+narrow-band peak read), and its natural tail is trimmed while still audible:
+same-method T20/T40 108/231 ms and a 281 ms end. The render sweeps
+172.5 → 166.5 Hz with T20/T40 107/231 ms and a 281 ms end, an envelope distance
+of 1.12 dB and a 1/3-octave spectral L1 of 0.009. The octave-band split is
+99.9/0.1 % against the capture's 99.9/0.1 % (0–200 / 200–800 Hz), i.e. the
+voice is essentially a single low partial on both sides. The shared end gate
+closes at 0.5 % (about −46 dB, after T40) with a ~4 ms effective release to
+bound the render at the captured length. The capture's onset has a short
+mid/high click that the low conga lacks, so the high conga's noise attack is
+low-passed at 5 kHz at 24 % with a 1 ms ramp: that moves the 50 ms centroid
+from 176 to 191 Hz against the capture's 192 Hz (a 0.5 % difference) and
+reduces the envelope distance from 1.34 to 1.12 dB while leaving the marks
+unchanged. The previous synthetic reference had placed the gate at the
+T40 point and ended the voice at ~224 ms.
+
+The low conga remains calibrated to the factory low-conga one-shot (194 → 183
+Hz) and keeps its natural envelope with no gate.
 
 ### Toms
 
@@ -139,12 +182,35 @@ reproduce: the reference's 50 ms centroid is 194 Hz against the library's
 onset artifact, like the snare's low-frequency pedestal; no separate trigger
 burst was added to chase it.
 
-The tom-tom's tuning is **not yet empirically validated**: the local reference
-set contains only one tom one-shot, which is the bass tom (147 → 127 Hz). The
-tom-tom is implemented from the sound model's `f × 1.10` (about +1.7 semitones,
-169 → 139 Hz) and will be checked against a reference sample once one is
-available. Its render measures 161.5 → 139.5 Hz with the same envelope and
-duration as the bass tom.
+The tom-tom is now calibrated to its own factory tom-tom capture instead of a
+fixed `f × 1.10` above the bass tom. The capture is a two-mode resonance: its
+attack reads ~219.5 Hz, its settled pitch reads between ~172 and 191 Hz
+depending on the analysis window (the two modes beat), and it carries strong
+~280–320 Hz partials over a strong low bed. Crucially, its ~200 Hz ridge does
+not fall as a flattening exponential: it holds the attack pitch and then bends
+down. The body now uses a quadratic bend, `f = end + span·(1 − (t/T)²)` with
+T = 105 ms, instead of the one-pole exponential sweep used elsewhere; the
+track runs 226 → 210 (40 ms) → 205 (60 ms) → 183 (80 ms), which is the
+downward-bending shape of the capture's ridge.
+
+The earlier render also had a clean, well-defined ~200 Hz body and no low end;
+the capture instead has a diffuse body and content around and below 100 Hz. The
+tom-tom body is therefore run at a low 3 % clip scale (so the ~200 Hz tone is
+only a hint) and mixed with an 8 % sub-octave at half the swept pitch
+(115 → 92 Hz). The captured red noise bed is fed from the shared bus through an
+80 Hz high-pass and a 350 Hz low-pass, shaped by its own 30/450 ms (85/15 %)
+envelope, and summed after the body clip; the end gate follows the louder of
+body and noise.
+
+The result matches the capture's low-frequency and overall shape: the octave
+split is 27.6/72.1/0.2 % against 24.8/75.0/0.2 %, the >1 kHz share is 0.470 %
+against 0.454 % (3.5 %), and the audible end is 726 ms against 710 ms
+(2.3 %). The 1/3-octave L1 falls from 1.13 to 0.77 and the 10 ms envelope
+distance to 3.27 dB. The remaining gaps are the capture's fast broadband
+trigger click (its >1 kHz 20 dB point is 20 ms, the bed's ~140 ms) and its
+two-mode ~280–320 Hz partials; these keep the 50 ms centroid at 494 vs 592 Hz.
+The deliberately quiet body also lets the total tail cross −40 dB at 299 ms
+against the capture's 351 ms.
 
 ### Cowbell octave bands
 
@@ -250,6 +316,20 @@ Both sides are essentially a 2450 Hz line plus the small third harmonic.
 - **Air band**: the library has 8.4 % above 8 kHz against the sample's 7.4 %.
   This is a small excess in the noise edge and is inside the current
   single-pole/two-pole filter model; no extra filter stage was introduced.
+- **High conga**: both sides are a single low partial that sweeps from about
+  173 to 166 Hz, with essentially no energy above 800 Hz. The 1/3-octave L1 is
+  0.009 and the 10 ms envelope distance 1.34 dB. The capture's onset carries a
+  short mid/high click, so the high conga's brighter 5 kHz/24 % attack brings
+  the 50 ms centroid to 191 Hz against 192 Hz (a 0.5 % difference) and the
+  envelope distance to 1.12 dB, while T20/T40/end agree (107/231/281 ms).
+- **Tom-tom**: the capture's energy sits almost entirely below 800 Hz
+  (24.8/75.0/0.2 % in 0–200 / 200–800 / 800 Hz–3 kHz); the render is
+  27.6/72.1/0.2 %. The quadratic pitch bend, the 3 % body scale, the 8 %
+  sub-octave and the 80/350 Hz bed give the diffuse, downward-bending body and
+  the under-100 Hz content the clean version lacked; the >1 kHz share is now
+  0.470 % against 0.454 %. The 1/3-octave L1 falls to 0.77. The remaining 50 ms
+  centroid gap (494 vs 592 Hz) is the capture's first-50 ms bright broadband
+  click and two-mode ring, not a single low tone.
 
 ## Current discrepancies
 
@@ -321,6 +401,21 @@ Both sides are essentially a 2450 Hz line plus the small third harmonic.
   controls only its own voices, that the master is monotonic and linear, that
   a loud multi-voice render saturates without wrapping, and that the mono mix
   is duplicated to both output channels.
+- **High conga pitch is unit-specific**: the factory capture measures
+  176→166 Hz, below the low conga, even though the 56 nF/68 nF capacitor
+  change should raise the high conga. The model follows the capture, so its
+  absolute pitch is the trimmer position of that recorded unit rather than the
+  schematic's nominal ratio. It is no longer calibrated to a synthetic
+  reference.
+- **Tom-tom residual**: the quadratic pitch bend, weaker body, octave-band
+  split, low-frequency content and red-noise bed now follow the factory
+  capture, and the 1/3-octave L1 is down to 0.77. The remaining differences
+  are the capture's two-mode ~280–320 Hz partials and its fast broadband
+  trigger click (the bed's own click is slower), which keep the 50 ms centroid
+  apart; the quiet body also shortens T40 to 299 ms against 351 ms.
+  Reproducing the click/modes would need a second resonator or a wideband
+  trigger burst, which the shared tom engine does not have; this is recorded
+  rather than chased.
 - **Not yet covered**: the pattern engine. All twelve voices are wired and
   measured above.
 

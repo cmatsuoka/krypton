@@ -75,6 +75,10 @@ struct kr55_voice_config {
     uint32_t metal_body_hp_us;  /* cymbal attack-only body high-pass time */
     uint32_t wash_attack_us;    /* cymbal noise-wash onset ramp */
     int32_t wash_gain_q16;      /* cymbal sub-6 kHz noise-wash weight */
+
+    int32_t sub_gain_q16;       /* body sub-oscillator mix, tom-tom only */
+    int32_t sub_ratio_q16;      /* body sub-oscillator frequency ratio (Q16) */
+    uint32_t pitch_bend_us;     /* quadratic pitch-glide length, 0 = one-pole */
 };
 
 /* The bass drum: a 59 -> 54 Hz body over ~25 ms with one ~48 ms decay stage
@@ -196,23 +200,28 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0, 0u,
         Q16_PERCENT(12), KR55_Q16_ONE
     },
-    /* The high conga is calibrated to its own reference one-shot: the body
-     * sweeps 195 -> 180 Hz, close to the low conga's start but settling a
-     * little lower. The capture is trimmed while the tail is still audible,
-     * so the shared end gate closes at about 1.1 % (the T40 point) with a
-     * short release, bounding the voice at the captured ~224 ms. */
+    /* The high conga is calibrated to a factory high-conga capture: the body
+     * sweeps 176 -> 166 Hz (172.5 -> 166.5 Hz by the harness method) over a
+     * ~50 ms time constant. The one-shot's natural tail is still audible at
+     * its end, so the shared end gate closes at 0.5 % with a short release,
+     * bounding the voice at the captured ~281 ms (T20/T40 108/231 ms). The
+     * capture also has a short, brighter attack click than the low conga, so
+     * the high conga's noise attack is low-passed at 5 kHz, carries 24 %, and
+     * uses a 1 ms ramp (the low conga keeps its 700 Hz / 12 % / 2 ms soft
+     * thump). */
     [KRYPTON_INSTR_HIGH_CONGA] = {
         KR55_ENGINE_CONGA,
-        195u, 180u, 60000u,
-        122000u, 122000u, Q30_PERCENT(90), Q30_PERCENT(10), 2000u,
+        176u, 166u, 50000u,
+        128000u, 128000u, Q30_PERCENT(90), Q30_PERCENT(10), 1000u,
         Q16_PERCENT(100),
         2000u, 8000u, Q30_PERCENT(60), Q30_PERCENT(40),
-        0u, 700u,
-        (int32_t)(((int64_t)11000 * KR55_Q30_ONE) / 1000000), 3000u,
-        Q16_PERCENT(12), KR55_Q16_ONE
+        0u, 5000u,
+        (int32_t)(((int64_t)5000 * KR55_Q30_ONE) / 1000000), 10000u,
+        Q16_PERCENT(24), KR55_Q16_ONE
     },
-    /* The bass tom is the congas' switched Bridged-T without the pink-noise
-     * attack (that is conga-only). Its body sweeps 154 -> 126 Hz over a long
+    /* The bass tom is the congas' switched Bridged-T without either noise
+     * layer (the conga attack or the tom-tom's noise bed). Its body sweeps
+     * 154 -> 126 Hz over a long
      * ~80 ms pitch glide (the diode branch keeps the pitch high while the
      * amplitude is large, so the measured glide is much slower than the
      * congas' 60 ms), with one ~76 ms decay. The circuit's light clipping
@@ -231,18 +240,29 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0, KR55_Q16_ONE,
         Q16_PERCENT(100), Q16_PERCENT(13)
     },
-    /* The tom-tom is the same circuit and engine tuned up ~1.7 semitones
-     * (169 -> 139 Hz), the switch position the pattern's `c` line selects. */
+    /* The tom-tom is the same circuit and engine, calibrated to a factory
+     * tom-tom capture. The capture is not a clean tone: its ~200 Hz energy is
+     * a diffuse two-mode ring over a strong low bed, so the body is run at a
+     * low 4 % clip scale with an 8 % sub-octave at half the swept pitch
+     * (116 -> 96 Hz) to supply the missing under-100 Hz content. The bed is
+     * the shared red noise through an 80 Hz high-pass and a 350 Hz low-pass
+     * (fast 30 ms / slow 450 ms, 85/15 %), summed after the body clip. The
+     * end gate follows the louder of body and noise, so the bed sets the
+     * ~726 ms audible end. The pitch still reads 221 -> 196 Hz by the harness
+     * method, the reference's upper mode. */
     [KRYPTON_INSTR_TOM_TOM] = {
         KR55_ENGINE_TOM,
-        169u, 139u, 80000u,
+        230u, 184u, 80000u,
         190000u, 190000u, Q30_PERCENT(90), Q30_PERCENT(10), 800u,
         Q16_PERCENT(100),
-        0u, 0u, 0, 0,
-        0u, 0u,
+        30000u, 450000u, Q30_PERCENT(85), Q30_PERCENT(15),
+        80u, 350u,
         (int32_t)(((int64_t)3200 * KR55_Q30_ONE) / 1000000), 38000u,
-        0, KR55_Q16_ONE,
-        Q16_PERCENT(100), Q16_PERCENT(13)
+        Q16_PERCENT(350), KR55_Q16_ONE,
+        Q16_PERCENT(100), Q16_PERCENT(3),
+        .sub_gain_q16 = Q16_PERCENT(8),
+        .sub_ratio_q16 = (int32_t)(((int64_t)50 * KR55_Q16_ONE) / 100),
+        .pitch_bend_us = 105000u
     },
     /* The cowbell is the shared Ring2 bus shaped by a short two-stage
      * envelope and a release fade. The fit values below are the physical
@@ -337,6 +357,9 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                    config->env_fast_us, config->env_slow_us,
                    config->env_fast_amp_q30, config->env_slow_amp_q30,
                    config->env_attack_us, sample_rate);
+    kr55_body_set_sub(&voice->body, config->sub_gain_q16,
+                      config->sub_ratio_q16);
+    kr55_body_set_bend(&voice->body, config->pitch_bend_us, sample_rate);
 
     switch (engine) {
     case KR55_ENGINE_CYMBAL:
@@ -462,6 +485,24 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
         break;
 
     case KR55_ENGINE_TOM:
+        /* The tom-tom's captured noise bed: raw white through a high-pass and
+         * a gentle low-pass, over its own fast-click/long-tail envelope. The
+         * bass tom leaves these at zero and its rattle gain at zero, which
+         * disables the path. */
+        kr55_env2_set_times(&voice->noise_env,
+                            config->noise_fast_us, config->noise_slow_us,
+                            config->noise_fast_amp_q30,
+                            config->noise_slow_amp_q30, sample_rate);
+        kr55_env2_set_attack(&voice->noise_env, config->env_attack_us,
+                             sample_rate);
+        if (config->noise_hp_hz != 0u) {
+            kr55_biquad_set_highpass(&voice->noise_hp, config->noise_hp_hz,
+                                     sample_rate);
+        }
+        if (config->out_lp_hz != 0u) {
+            kr55_biquad_set_lowpass(&voice->out_lp, config->out_lp_hz,
+                                    sample_rate);
+        }
         kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
                            config->gate_release_us, sample_rate);
         break;
@@ -626,7 +667,7 @@ int32_t kr55_voice_process(struct kr55_voice *voice,
         break;
 
     case KR55_ENGINE_TOM:
-        out = kr55_engine_tom_process(voice);
+        out = kr55_engine_tom_process(voice, bus);
         break;
 
     case KR55_ENGINE_COWBELL:

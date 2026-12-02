@@ -45,3 +45,9 @@
   (kick, snare, open and closed hi-hat, cowbell, tom, cymbal, claves,
   rimshot and conga), used for the voice measurements and the A/B
   validation. Collected by **Ed Vargo, October 1995**.
+
+- **Electric Druid per-voice recordings** - the "Analogue Drums: Korg
+  KR-55" article (<https://electricdruid.net/analogue-drums-korg-kr-55/>)
+  also hosts single-voice recordings made from the analysed unit. Its
+  high-conga and tom-tom one-shots are the calibration references for those
+  two voices (see `docs/instruments.md` and `docs/validation.md`).

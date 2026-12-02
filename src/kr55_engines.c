@@ -13,11 +13,14 @@
  *               ~11 kHz output roll-off and the end gate that bounds the tail.
  *   Conga:      sin(194 -> 183 Hz) * env over a 60 ms pitch sweep, plus a
  *               short low-passed noise attack carrying the trigger bleed.
- *               The high conga reuses the engine at 195 -> 180 Hz and bounds
+ *               The high conga reuses the engine at 176 -> 166 Hz and bounds
  *               its trimmed reference tail with the shared end gate.
- *   Tom:        the congas' swept body without the noise attack, run through
- *               the light clipping branch and bounded by the end gate. The
- *               bass tom is the native tuning, the tom-tom ~1.7 st up.
+ *   Tom:        the congas' swept body run through the light clipping branch,
+ *               plus (tom-tom only) a red noise bed from the shared noise bus
+ *               with its own long two-stage envelope, bounded by an end gate
+ *               that follows the louder of body and noise. The bass tom is the native tuning;
+ *               the tom-tom is the higher switch position, calibrated to its
+ *               own capture.
  *   Cowbell:    the shared Ring2 bus (716/3826 Hz XOR plus dry) shaped by a
  *               short two-stage envelope, then bounded by a release fade.
  *   Rimshot:    a fixed 484 Hz sine clipped at full amplitude, mixed with a
@@ -213,27 +216,67 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
     return out;
 }
 
-/* The toms share the congas' switched Bridged-T circuit but have no pink-noise
- * attack (that is conga-only) and use the circuit's light clipping branch. The
- * body is a swept sine through the symmetric clip, and the end gate bounds the
- * tail: the reference one-shot is trimmed while still at about -54 dB, so the
- * exponential alone would ring far past the captured end. */
+/* The toms share the congas' switched Bridged-T circuit but use the circuit's
+ * light clipping branch. The body is a swept sine through the symmetric clip.
+ * The bass tom is a clean body; the tom-tom capture additionally carries a
+ * red noise bed that tracks the strike (a fast click over a long tail), so
+ * the tom voice reads the shared red-noise bus through a high-pass and a
+ * low-pass, shaped by its own two-stage envelope. The noise gain is
+ * zero on the bass tom, which disables that path. The end gate follows the
+ * louder of the body and noise levels, so the tom-tom's noise tail is not cut
+ * at the body's earlier mark. */
+static int32_t shaped_tom_noise(struct kr55_voice *voice,
+                                const struct kr55_bus_frame *bus)
+{
+    int32_t noise = 0;
+    int32_t env_value;
+
+    if (bus != 0) {
+        noise = kr55_biquad_process(&voice->noise_hp, bus->noise);
+        noise = kr55_biquad_process(&voice->out_lp, noise);
+    }
+    env_value = kr55_env2_process(&voice->noise_env);
+    noise = kr55_mul_q30_q31(env_value, noise);
+    return kr55_sat_i64_to_i32(kr55_mul_q31_gain(noise,
+                                                 voice->rattle_gain_q16));
+}
+
 void kr55_engine_tom_trigger(struct kr55_voice *voice)
 {
     kr55_body_trigger(&voice->body);
     kr55_end_gate_reset(&voice->gate);
+    if (voice->rattle_gain_q16 != 0) {
+        kr55_env2_trigger(&voice->noise_env);
+        kr55_biquad_clear(&voice->noise_hp);
+        kr55_biquad_clear(&voice->out_lp);
+    }
 }
 
-int32_t kr55_engine_tom_process(struct kr55_voice *voice)
+int32_t kr55_engine_tom_process(struct kr55_voice *voice,
+                                const struct kr55_bus_frame *bus)
 {
     int32_t body = kr55_body_process(&voice->body);
     int32_t out = clip_shaped_body(voice, body);
-    int32_t gate = kr55_end_gate_process(&voice->gate,
-                                         kr55_env2_level(&voice->body.env));
+    int32_t level = kr55_env2_level(&voice->body.env);
+    int32_t gate;
 
+    if (voice->rattle_gain_q16 != 0) {
+        int32_t noise = shaped_tom_noise(voice, bus);
+        int32_t noise_level = kr55_env2_level(&voice->noise_env);
+
+        out = kr55_sat_i64_to_i32((int64_t)out + (int64_t)noise);
+        if (noise_level > level) {
+            level = noise_level;
+        }
+    }
+
+    gate = kr55_end_gate_process(&voice->gate, level);
     out = kr55_mul_q30_q31(gate, out);
 
-    if (kr55_body_idle(&voice->body) && (voice->gate.idle != 0)) {
+    if (kr55_body_idle(&voice->body) &&
+        ((voice->rattle_gain_q16 == 0) ||
+         kr55_env2_idle(&voice->noise_env)) &&
+        (voice->gate.idle != 0)) {
         voice->active = 0;
     }
 

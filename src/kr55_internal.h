@@ -148,6 +148,17 @@ struct kr55_body {
     int32_t pitch;          /* Q30 sweep state, 1.0 -> 0 */
     int32_t pitch_coef;     /* Q30 one-pole rate for the pitch sweep */
     struct kr55_env2 env;
+    /* Optional sub-octave tone at half the swept pitch, mixed into the body
+     * before its envelope. Used by the tom-tom to add the captured low
+     * component; every other body voice leaves sub_gain_q16 at zero. */
+    struct kr55_osc sub_osc;
+    int32_t sub_gain_q16;
+    int32_t sub_ratio_q16;  /* sub oscillator frequency as a Q16 ratio */
+    /* Optional finite pitch bend: a quadratic glide that holds the start
+     * pitch and then drops faster (f = end + span*(1 - (t/T)^2)). Zero bend
+     * keeps the one-pole exponential sweep every other body voice uses. */
+    uint32_t bend_len;      /* sweep length in samples, 0 = exponential */
+    uint32_t bend_pos;      /* elapsed samples in the bend */
 };
 
 void kr55_body_init(struct kr55_body *body,
@@ -157,6 +168,10 @@ void kr55_body_init(struct kr55_body *body,
                     int32_t fast_amp_q30, int32_t slow_amp_q30,
                     uint32_t attack_us, uint32_t sample_rate);
 void kr55_body_trigger(struct kr55_body *body);
+void kr55_body_set_sub(struct kr55_body *body, int32_t gain_q16,
+                       int32_t ratio_q16);
+void kr55_body_set_bend(struct kr55_body *body, uint32_t bend_us,
+                        uint32_t sample_rate);
 int32_t kr55_body_process(struct kr55_body *body);
 uint8_t kr55_body_idle(const struct kr55_body *body);
 
@@ -469,7 +484,8 @@ void kr55_engine_conga_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_conga_process(struct kr55_voice *voice,
                                   const struct kr55_bus_frame *bus);
 void kr55_engine_tom_trigger(struct kr55_voice *voice);
-int32_t kr55_engine_tom_process(struct kr55_voice *voice);
+int32_t kr55_engine_tom_process(struct kr55_voice *voice,
+                                const struct kr55_bus_frame *bus);
 void kr55_engine_cowbell_trigger(struct kr55_voice *voice);
 int32_t kr55_engine_cowbell_process(struct kr55_voice *voice,
                                     const struct kr55_bus_frame *bus);

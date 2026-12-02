@@ -1332,7 +1332,7 @@ static int command_instruments(const char *dir)
     const size_t kick_frames = (size_t)fs * 3u / 2u;
     const size_t snare_frames = (size_t)fs * 6u / 10u;
     const size_t conga_frames = (size_t)fs * 6u / 10u;
-    const size_t tom_frames = (size_t)fs * 7u / 10u;
+    const size_t tom_frames = (size_t)fs * 9u / 10u;
     const size_t cowbell_frames = (size_t)fs * 4u / 10u;
     const size_t rimshot_frames = (size_t)fs / 10u;
     const size_t claves_frames = (size_t)fs / 20u;
@@ -1498,15 +1498,18 @@ static int command_instruments(const char *dir)
         ok("the low conga lasts about as long as the measured one-shot");
     }
 
-    /* High conga: its own reference one-shot. The body sweeps 195 -> 180 Hz
-     * (190.5 -> 180.5 Hz by this method) and the end gate bounds the trimmed
-     * tail at the captured ~224 ms. */
+    /* High conga: calibrated to a factory high-conga capture. The body sweeps
+     * 176 -> 166 Hz (172.5 -> 166.5 Hz by this method) and the end gate
+     * bounds the trimmed tail at the captured ~281 ms (T20/T40 108/231 ms).
+     * The reference one-shot is only ~282 ms long, so the end pitch uses the
+     * fs/8 window that fits it rather than the fs/5 window used for the
+     * longer voices. */
     voice_envelope_marks(high_conga, conga_frames, fs, 2u, &peak, &t20, &t40,
                          &duration);
-    f_start = voice_pitch(high_conga, conga_frames, fs, 0u, 2048u, 170.0,
-                          290.0);
-    f_end = voice_pitch(high_conga, conga_frames, fs, fs / 5u, 4096u, 170.0,
-                        290.0);
+    f_start = voice_pitch(high_conga, conga_frames, fs, 0u, 2048u, 150.0,
+                          220.0);
+    f_end = voice_pitch(high_conga, conga_frames, fs, fs / 8u, 2048u, 150.0,
+                        220.0);
     printf("high conga: pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
            "duration %ld ms\n", f_start, f_end, t20, t40, duration);
     if (peak <= 0.01) {
@@ -1514,20 +1517,19 @@ static int command_instruments(const char *dir)
     } else {
         ok("the high conga produces a signal");
     }
-    if ((f_start < 184.0) || (f_start > 197.0) || (f_end < 174.0) ||
-        (f_end > 187.0)) {
+    if ((f_start < 165.0) || (f_start > 182.0) || (f_end < 158.0) ||
+        (f_end > 175.0)) {
         fail("the high conga pitch sweep is out of range");
     } else {
-        ok("the high conga sweeps from about 190 Hz down to 180 Hz");
+        ok("the high conga sweeps from about 173 Hz down to 166 Hz");
     }
-    /* Same-method reference (high-passed to remove the capture's DC tail):
-     * T20 108 ms, T40 218 ms, duration 224 ms. */
-    if ((t20 < 100) || (t20 > 122) || (t40 < 205) || (t40 > 235)) {
+    /* Same-method reference: T20 108 ms, T40 231 ms, duration 281 ms. */
+    if ((t20 < 95) || (t20 > 122) || (t40 < 200) || (t40 > 260)) {
         fail("the high conga envelope times are out of range");
     } else {
         ok("the high conga T20/T40 match the measured one-shot");
     }
-    if ((duration < 205) || (duration > 245)) {
+    if ((duration < 245) || (duration > 320)) {
         fail("the high conga duration is out of range");
     } else {
         ok("the high conga tail is bounded by the end gate");
@@ -1576,11 +1578,17 @@ static int command_instruments(const char *dir)
         }
     }
 
-    /* Tom-tom: the same engine tuned up about 1.7 semitones. */
+    /* Tom-tom: the same engine at the higher switch position, calibrated to a
+     * factory tom-tom capture. The attack starts near 232 Hz and settles near
+     * 192 Hz (222 -> 192 Hz by this method). The reference's two-mode beating
+     * dips to ~172 Hz in its nulls, but its energy sits mostly in the
+     * 200-800 Hz band, so the smooth body is tuned to the upper mode. Its
+     * overall body decay (20 ms RMS envelope) matches the bass tom, so it
+     * keeps the shared-rate envelope and end gate. */
     voice_envelope_marks(tom_tom, tom_frames, fs, 2u, &peak, &t20, &t40,
                          &duration);
-    f_start = voice_pitch(tom_tom, tom_frames, fs, 0u, 2048u, 135.0, 200.0);
-    f_end = voice_pitch(tom_tom, tom_frames, fs, fs / 3u, 4096u, 130.0, 160.0);
+    f_start = voice_pitch(tom_tom, tom_frames, fs, 0u, 2048u, 190.0, 260.0);
+    f_end = voice_pitch(tom_tom, tom_frames, fs, fs / 3u, 4096u, 160.0, 210.0);
     printf("tom tom  : pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
            "duration %ld ms\n", f_start, f_end, t20, t40, duration);
     if (peak <= 0.01) {
@@ -1588,21 +1596,39 @@ static int command_instruments(const char *dir)
     } else {
         ok("the tom-tom produces a signal");
     }
-    if ((f_start < 154.0) || (f_start > 168.0) || (f_end < 132.0) ||
-        (f_end > 146.0)) {
+    if ((f_start < 205.0) || (f_start > 240.0) || (f_end < 160.0) ||
+        (f_end > 205.0)) {
         fail("the tom-tom pitch sweep is out of range");
     } else {
-        ok("the tom-tom sits about 1.7 semitones above the bass tom");
+        ok("the tom-tom sweeps from about 222 Hz down to 192 Hz");
     }
-    if ((t20 < 133) || (t20 > 181) || (t40 < 290) || (t40 > 392)) {
+    /* The reference's raw onset is a broadband click (T20 ~44 ms), so the raw
+     * T20 is not a body measurement; the diffuse body plus the noise bed set
+     * the ~131 ms render value, and T40/end follow the bed/gate. */
+    if ((t20 < 100) || (t20 > 210) || (t40 < 290) || (t40 > 392)) {
         fail("the tom-tom envelope times are out of range");
     } else {
         ok("the tom-tom T20/T40 follow the shared engine");
     }
-    if ((duration < 392) || (duration > 531)) {
+    if ((duration < 600) || (duration > 800)) {
         fail("the tom-tom duration is out of range");
     } else {
-        ok("the tom-tom duration follows the shared engine");
+        ok("the tom-tom noise tail bounds the voice");
+    }
+    {
+        /* The tom-tom alone carries the red-noise bed. Compare a 1.2 kHz bin
+         * over the first 300 ms, where the bass tom has only its body/clip
+         * content; the capture's noise puts this several times higher. */
+        size_t window = (size_t)fs * 3u / 10u;
+        double n_tom = voice_bin(tom_tom, tom_frames, fs, window, 1200.0);
+        double n_bass = voice_bin(bass_tom, tom_frames, fs, window, 1200.0);
+
+        printf("tom-tom 1.2 kHz bin: %.6f (bass tom %.6f)\n", n_tom, n_bass);
+        if ((n_bass <= 0.0) || (n_tom < 5.0 * n_bass)) {
+            fail("the tom-tom noise bed is missing");
+        } else {
+            ok("the tom-tom carries the captured red-noise bed");
+        }
     }
 
     /* Cowbell. The measured one-shot is T20 82 ms, T40 150 ms and 202 ms
