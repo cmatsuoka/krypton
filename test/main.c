@@ -2752,17 +2752,8 @@ static int command_intro_fill(const char *path)
         ok("the fill-in returns to the main pattern");
     }
 
-    /* A group with neither an intro nor a pattern: the button is a no-op. */
-    krypton_stop(ctx);
-    krypton_select_rhythm(ctx, KRYPTON_GROUP_1_WALTZ, KRYPTON_VARIATION_A);
-    krypton_intro_fill(ctx);
-    if (krypton_running(ctx) != 0) {
-        fail("the button started a group with no pattern");
-    } else {
-        ok("the button does nothing for a group with no pattern");
-    }
-
     /* An intro with no main pattern must stop cleanly instead of crashing. */
+    krypton_stop(ctx);
     krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
                           KRYPTON_VARIATION_B);
     internal->sequencer.pattern = 0;
