@@ -219,7 +219,9 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
 
 /* The toms share the congas' switched Bridged-T circuit but use the circuit's
  * light clipping branch. The body is a swept sine through the symmetric clip.
- * The bass tom adds its strike as a fast pitch overshoot on the body itself;
+ * The bass tom adds its strike as a fast pitch overshoot on the body itself
+ * and a quiet second swept mode summed after the body clip, so that mode keeps
+ * its own decay instead of following the clip;
  * the tom-tom capture additionally carries a red noise bed that tracks the
  * strike (a fast click over a long tail), so
  * the tom voice reads the shared red-noise bus through a high-pass and a
@@ -246,6 +248,9 @@ static int32_t shaped_tom_noise(struct kr55_voice *voice,
 void kr55_engine_tom_trigger(struct kr55_voice *voice)
 {
     kr55_body_trigger(&voice->body);
+    if (voice->upper_gain_q16 != 0) {
+        kr55_body_trigger(&voice->upper);
+    }
     kr55_end_gate_reset(&voice->gate);
     if (voice->rattle_gain_q16 != 0) {
         kr55_env2_trigger(&voice->noise_env);
@@ -261,6 +266,16 @@ int32_t kr55_engine_tom_process(struct kr55_voice *voice,
     int32_t out = clip_shaped_body(voice, body);
     int32_t level = kr55_env2_level(&voice->body.env);
     int32_t gate;
+    uint8_t upper_idle = 1;
+
+    if (voice->upper_gain_q16 != 0) {
+        int32_t upper = kr55_body_process(&voice->upper);
+
+        out = kr55_sat_i64_to_i32((int64_t)out +
+                                  kr55_mul_q31_gain(upper,
+                                                    voice->upper_gain_q16));
+        upper_idle = kr55_body_idle(&voice->upper);
+    }
 
     if (voice->rattle_gain_q16 != 0) {
         int32_t noise = shaped_tom_noise(voice, bus);
@@ -276,6 +291,7 @@ int32_t kr55_engine_tom_process(struct kr55_voice *voice,
     out = kr55_mul_q30_q31(gate, out);
 
     if (kr55_body_idle(&voice->body) &&
+        upper_idle &&
         ((voice->rattle_gain_q16 == 0) ||
          kr55_env2_idle(&voice->noise_env)) &&
         (voice->gate.idle != 0)) {

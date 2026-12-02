@@ -177,7 +177,7 @@ onset giving a 0.5 % centroid difference; it is inside 5 % on every metric.
 
 #### Toms
 
-The bass tom sweeps 147.0 → 126.5 Hz (reference 147 → 127 Hz), inside the
+The bass tom sweeps 147.0 → 128.5 Hz (reference 147 → 127 Hz), inside the
 ±15 % tolerance and the 144/327/469 ms targets; 99.8 % of its energy is below
 200 Hz, the attack third harmonic is present, and its bright 200–700 Hz attack
 splits 0.44/0.51/0.05 against 0.45/0.50/0.05.

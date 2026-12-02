@@ -400,6 +400,11 @@ struct kr55_voice {
 
     /* Body voices: the swept sine oscillator and its two-stage envelope. */
     struct kr55_body body;
+    /* Bass tom's upper resonant mode: a second swept sine, summed after the
+     * body's shaper so it keeps its own mode decay instead of fading with
+     * the clip. It is idle on every other voice. */
+    struct kr55_body upper;
+    int32_t upper_gain_q16;
     int32_t body_gain_q16;  /* body level before the shaper, Q16 */
 
     /* Snare rattle / conga attack: the shared noise bus, its per-voice

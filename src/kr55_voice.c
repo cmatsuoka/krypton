@@ -82,6 +82,11 @@ struct kr55_voice_config {
     uint32_t start_phase;       /* body phase loaded at trigger, 28-bit */
     uint32_t overshoot_hz;      /* extra strike pitch, 0 = off */
     uint32_t overshoot_us;      /* strike pitch decay time constant */
+    uint32_t upper_start_hz;    /* second body mode start, 0 = off */
+    uint32_t upper_end_hz;      /* second body mode settled pitch */
+    uint32_t upper_pitch_us;    /* second body mode sweep time constant */
+    uint32_t upper_decay_us;    /* second body mode decay time constant */
+    int32_t upper_gain_q16;     /* second body mode level after the clip */
 };
 
 /* The bass drum: a 59 -> 54 Hz body over ~25 ms with one ~48 ms decay stage
@@ -224,22 +229,24 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
     },
     /* The bass tom is the congas' switched Bridged-T without either noise
      * layer (the conga attack or the tom-tom's noise bed). Its body sweeps
-     * 154 -> 126 Hz over a long
-     * ~80 ms pitch glide (the diode branch keeps the pitch high while the
-     * amplitude is large, so the measured glide is much slower than the
-     * congas' 60 ms), with one ~76 ms decay. The captured strike is abrupt
-     * and bright: the first cycle runs above the swept pitch, so a short
-     * 240 Hz overshoot decaying over 0.8 ms is added at the trigger, the
-     * oscillator starts a fifth of a cycle in, and the amplitude ramp is
+     * 150 -> 126 Hz over a long ~160 ms pitch glide (the diode branch keeps
+     * the pitch high while the amplitude is large, so the measured glide is
+     * much slower than the congas' 60 ms), with one ~76 ms decay. The captured
+     * strike is abrupt and bright: the first cycle runs above the swept pitch,
+     * so a short 240 Hz overshoot decaying over 0.8 ms is added at the trigger,
+     * the oscillator starts a fifth of a cycle in, and the amplitude ramp is
      * shortened to 0.27 ms. Together they reproduce the capture's fast first
      * excursion and its 200-700 Hz attack energy without a separate noise
      * burst. The circuit's light clipping branch (the 3M2 diode network)
      * bends only the top of the attack waveform, so it stays clean once the
-     * amplitude has fallen. The end gate bounds the tail where the reference
-     * one-shot is trimmed (still at about -54 dB). */
+     * amplitude has fallen. Its third harmonic fades with the clip, so a quiet
+     * 7 % third-harmonic oscillator tracks the same 3x sweep on its own ~40 ms
+     * decay and is summed after the clip; phase-locking it to the body keeps
+     * the two in step instead of beating. The end gate bounds the tail where
+     * the reference one-shot is trimmed (still at about -54 dB). */
     [KRYPTON_INSTR_BASS_TOM] = {
         KR55_ENGINE_TOM,
-        154u, 126u, 80000u,
+        150u, 126u, 160000u,
         190000u, 190000u, Q30_PERCENT(90), Q30_PERCENT(10), 270u,
         Q16_PERCENT(100),
         0u, 0u, 0, 0,
@@ -249,7 +256,12 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         Q16_PERCENT(100), Q16_PERCENT(13),
         .start_phase = 0x03200000u,
         .overshoot_hz = 240u,
-        .overshoot_us = 800u
+        .overshoot_us = 800u,
+        .upper_start_hz = 450u,
+        .upper_end_hz = 378u,
+        .upper_pitch_us = 160000u,
+        .upper_decay_us = 100000u,
+        .upper_gain_q16 = Q16_PERCENT(7)
     },
     /* The tom-tom is the same circuit and engine, calibrated to a factory
      * tom-tom capture. The capture is not a clean tone: its ~200 Hz energy is
@@ -374,6 +386,17 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
     kr55_body_set_bend(&voice->body, config->pitch_bend_us, sample_rate);
     kr55_body_set_overshoot(&voice->body, config->overshoot_hz,
                             config->overshoot_us, sample_rate);
+    if (config->upper_gain_q16 != 0) {
+        kr55_body_init(&voice->upper,
+                       config->upper_start_hz, config->upper_end_hz,
+                       config->upper_pitch_us,
+                       config->upper_decay_us, config->upper_decay_us,
+                       KR55_Q30_ONE, 0, config->env_attack_us, sample_rate);
+        /* Lock the mode to the body's third harmonic so the two add in phase
+         * instead of beating against each other. */
+        kr55_body_set_start_phase(&voice->upper, config->start_phase * 3u);
+        voice->upper_gain_q16 = config->upper_gain_q16;
+    }
 
     switch (engine) {
     case KR55_ENGINE_CYMBAL:
