@@ -576,6 +576,16 @@ enum kr55_sequencer_mode {
     KR55_MODE_FILL
 };
 
+/* The beat forced by the special panel buttons. PATTERN follows the selected
+ * group's stored length. TRIPLE resets the main pattern after 24 steps and
+ * FIVE_FOUR after 20, which is how the hardware's early step-counter reset
+ * produces 3/4 and 5/4 from a full 32-step block. */
+enum kr55_meter {
+    KR55_METER_PATTERN = 0,
+    KR55_METER_TRIPLE,
+    KR55_METER_FIVE_FOUR
+};
+
 #define KR55_LAMP_LEFT_INTRO 0x01u
 #define KR55_LAMP_RIGHT_FILL 0x02u
 
@@ -590,6 +600,7 @@ struct kr55_sequencer {
     uint32_t step_remainder; /* sub-sample phase handed out per step */
     uint32_t step_samples;   /* length of the step in play */
     uint32_t step_pos;       /* samples left in the step in play */
+    uint32_t swing_q16;      /* swing amount, 0..65536 */
     uint8_t step;            /* current step index */
     uint8_t steps;           /* main pattern length, 0 when none is selected */
     uint8_t active_steps;    /* length of the pattern being played */
@@ -598,6 +609,9 @@ struct kr55_sequencer {
     uint8_t group;
     uint8_t variation;
     uint8_t mode;            /* enum kr55_sequencer_mode */
+    uint8_t meter;           /* enum kr55_meter */
+    uint8_t swing_mode;      /* krypton_swing_mode */
+    uint8_t swing_auto;      /* the Swing button forced swing for this pick */
     uint8_t fill_pending;    /* a running fill request waits for a measure */
     uint8_t short_pending;   /* the short two-beat intro fill is armed */
     uint8_t return_step;     /* main step to resume after intro/fill */
@@ -612,11 +626,15 @@ void kr55_pattern_init(struct kr55_context_s *ctx);
 void kr55_pattern_set_sample_rate(struct kr55_context_s *ctx);
 void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
                          uint8_t variation);
+void kr55_pattern_select_buttons(struct kr55_context_s *ctx, uint16_t buttons,
+                                 uint8_t variation);
 void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation);
 void kr55_pattern_start(struct kr55_context_s *ctx);
 void kr55_pattern_stop(struct kr55_context_s *ctx);
 void kr55_pattern_intro_fill(struct kr55_context_s *ctx);
 void kr55_pattern_set_tempo(struct kr55_context_s *ctx, uint32_t tempo_q16);
+void kr55_pattern_set_swing(struct kr55_context_s *ctx, int32_t swing_q16);
+void kr55_pattern_set_swing_mode(struct kr55_context_s *ctx, uint8_t mode);
 /* Advance the clock by one sample. Returns non-zero when a step fired. */
 uint8_t kr55_pattern_tick(struct kr55_context_s *ctx);
 

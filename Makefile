@@ -93,6 +93,8 @@ check: $(TEST)
 	./$(TEST) --silence $(BUILD)/silence.wav
 	./$(TEST) --rhythm $(BUILD)/rumba.wav
 	./$(TEST) --intro-fill $(BUILD)/rumba-intro-fill.wav
+	./$(TEST) --panel
+	./$(TEST) --rhythms
 
 clean:
 	rm -rf $(BUILD) $(LIB) $(TEST)

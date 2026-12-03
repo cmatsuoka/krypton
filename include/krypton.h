@@ -102,6 +102,15 @@ typedef enum {
     KRYPTON_VARIATION_COUNT = 3
 } krypton_variation;
 
+/* The two positions of the Swing Beat switch. SWING_ONLY applies the swing
+ * setting to the Swing rhythm group; ALL_RHYTHMS applies it to every pattern.
+ * The swing amount itself is set with krypton_set_swing(). */
+typedef enum {
+    KRYPTON_SWING_ONLY = 0,
+    KRYPTON_SWING_ALL_RHYTHMS,
+    KRYPTON_SWING_MODE_COUNT = 2
+} krypton_swing_mode;
+
 /* Allocate and initialize a context. A sample_rate of 0 selects
  * KRYPTON_DEFAULT_SAMPLE_RATE. Returns NULL when the context cannot be
  * allocated. The returned handle must be released with
@@ -137,6 +146,25 @@ void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity)
  * krypton_set_variation() to switch banks without restarting. */
 void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
                            krypton_variation variation);
+
+/* Select a pattern from a set of simultaneously pressed group buttons, the way
+ * the panel behaves when several rhythm selectors are held together. Bit n of
+ * `group_buttons` is the button whose krypton_rhythm_group value is n: bit 0
+ * is KRYPTON_GROUP_1_WALTZ and bit 15 is KRYPTON_GROUP_16_DISCO_1_2_3. The
+ * hardware priority is applied: the upper-row button wins over the lower one
+ * in the same column, and the rightmost button wins overall, which is the
+ * highest set bit here.
+ *
+ * The special beat buttons also apply: WALTZ or BALLAD combined with another
+ * group forces triple time, and 5/4 combined with another group forces 5/4.
+ * Their precedence is 5/4, then Ballad, then Waltz. Holding the Swing button
+ * together with a group to its right (groups 11-16) selects the right group
+ * and applies the swing amount as if the switch were in ALL RHYTHMS.
+ *
+ * A zero mask, or an invalid variation, is ignored. Selecting a pattern resets
+ * the playhead to its first step. */
+void krypton_select_rhythms(krypton_context ctx, uint16_t group_buttons,
+                            krypton_variation variation);
 
 /* Switch the A/B/C variation bank of the selected group without restarting the
  * playhead. The new bank takes over at the current step, as the hardware's
@@ -175,6 +203,20 @@ unsigned int krypton_intro_fill_lamps(const krypton_context ctx);
 /* Set the tempo as a whole BPM value plus a Q16 fraction of a BPM. The tempo
  * is clamped to the panel range of 38..380 BPM. */
 void krypton_set_tempo(krypton_context ctx, uint16_t bpm, uint16_t frac_q16);
+
+/* Set the swing amount in Q16. Zero is a straight sixteenth-note grid; 65536
+ * is the maximum feel, a 2:1 long-short pair (the off-beat sixteenth is
+ * delayed by one third of a straight step). Values above 65536 are clamped to
+ * the maximum and negative values to zero. The result is applied from the next
+ * step boundary. */
+void krypton_set_swing(krypton_context ctx, int32_t swing_q16);
+
+/* Select the Swing Beat switch position. The default is KRYPTON_SWING_ONLY.
+ * An invalid mode is ignored. A non-zero swing amount and this switch together
+ * decide whether the step timing is swung; holding the Swing rhythm button
+ * with a group to its right always applies the swing amount for that
+ * selection. */
+void krypton_set_swing_mode(krypton_context ctx, krypton_swing_mode mode);
 
 /* Non-zero while the sequencer clock is running. */
 int krypton_running(const krypton_context ctx);

@@ -5,11 +5,18 @@
  * step bytes; this file resolves each byte through the group's instrument
  * select lines and triggers the voices at a step boundary.
  *
+ * The panel rules are modelled here too. Several group buttons resolve by the
+ * physical priority (upper row, then rightmost), which is the highest group
+ * number. WALTZ and BALLAD force triple time and 5/4 forces five-four; their
+ * precedence is 5/4, then Ballad, then Waltz. Holding the Swing group button
+ * with a group to its right applies the swing amount to that selection.
+ *
  * The tempo is a Q16 BPM value. A sixteenth-note step lasts
  * 15 * sample_rate / bpm samples, which is held as an exact whole plus
  * fractional sample count and handed out one sample at a time, so fractional
- * tempos do not drift. Swing, intro and fill-in patterns are not part of this
- * basic sequencer yet.
+ * tempos do not drift. Ballad plays at half tempo. Swing lengthens the first
+ * step of each pair and shortens the second by the same amount, so a pair
+ * keeps the exact straight duration and the clock still does not drift.
  */
 
 #include <string.h>
@@ -45,17 +52,71 @@ static const struct kr55_group_route kr55_group_routes
         /* 16 Disco 1/2/3               */ { 0u, 0u, 0u }
     };
 
+static void update_lamps(struct kr55_sequencer *seq);
+static void set_main_active(struct kr55_sequencer *seq, uint8_t step);
+static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
+                            uint8_t variation);
+
+/* Swing applies to the Swing group in SWING_ONLY mode, to every pattern in
+ * ALL_RHYTHMS mode, and always when the Swing button was held together with a
+ * group to its right. The amount itself is zero by default, so the switch
+ * position alone does not change the timing. */
+static int swing_is_active(const struct kr55_sequencer *seq)
+{
+    if (seq->swing_q16 == 0u) {
+        return 0;
+    }
+    if (seq->swing_auto != 0u) {
+        return 1;
+    }
+    if (seq->swing_mode == (uint8_t)KRYPTON_SWING_ALL_RHYTHMS) {
+        return 1;
+    }
+    return seq->group == (uint8_t)KRYPTON_GROUP_10_SWING;
+}
+
+/* The swing displacement in whole samples. A full amount (65536) displaces
+ * the off-beat sixteenth by one third of a straight step, giving the classic
+ * 2:1 long-short pair. The displacement is a whole sample count so the extra
+ * samples added to the first step are removed from the second and a pair keeps
+ * its exact straight length. */
+static uint32_t swing_displacement(const struct kr55_sequencer *seq)
+{
+    uint64_t scaled;
+
+    if (swing_is_active(seq) == 0) {
+        return 0u;
+    }
+    scaled = (uint64_t)seq->step_whole * seq->swing_q16;
+    return (uint32_t)((scaled + (3u * 65536u) / 2u) / (3u * 65536u));
+}
+
 /* Latch the whole-sample length of the step that is starting and hand the
- * accumulated sub-sample fraction one whole sample at a time. */
+ * accumulated sub-sample fraction one whole sample at a time. The first step
+ * of a pair is lengthened and the second shortened when swing is active. */
 static void latch_step(struct kr55_sequencer *seq)
 {
+    uint32_t length;
+
     seq->step_remainder += seq->step_fraction;
     if (seq->step_remainder >= seq->step_den) {
         seq->step_remainder -= seq->step_den;
-        seq->step_samples = seq->step_whole + 1u;
+        length = seq->step_whole + 1u;
     } else {
-        seq->step_samples = seq->step_whole;
+        length = seq->step_whole;
     }
+
+    if (swing_is_active(seq) != 0) {
+        uint32_t displacement = swing_displacement(seq);
+
+        if ((seq->step & 1u) != 0u) {
+            length = (length > displacement) ? (length - displacement) : 1u;
+        } else {
+            length += displacement;
+        }
+    }
+
+    seq->step_samples = length;
 }
 
 /* Store the exact step period num/den samples. The sub-sample phase is kept
@@ -91,6 +152,28 @@ static void set_step_period(struct kr55_sequencer *seq, uint64_t num,
     }
 }
 
+/* The exact straight sixteenth-note period in samples, as num/den. Ballad
+ * plays at half tempo, so its step period is twice that of every other group.
+ * The tempo value itself is still the panel tempo. */
+static uint64_t step_period_num(const struct kr55_context_s *ctx)
+{
+    uint64_t sixteenth = 15u;
+
+    if (ctx->sequencer.group == (uint8_t)KRYPTON_GROUP_2_BALLAD) {
+        sixteenth = 30u;
+    }
+    return sixteenth * ctx->sample_rate * 65536u;
+}
+
+static void update_step_period(struct kr55_context_s *ctx)
+{
+    if (ctx == 0) {
+        return;
+    }
+    set_step_period(&ctx->sequencer, step_period_num(ctx),
+                    ctx->sequencer.tempo_q16);
+}
+
 void kr55_pattern_set_tempo(struct kr55_context_s *ctx, uint32_t tempo_q16)
 {
     struct kr55_sequencer *seq;
@@ -108,9 +191,32 @@ void kr55_pattern_set_tempo(struct kr55_context_s *ctx, uint32_t tempo_q16)
     }
     seq->tempo_q16 = tempo_q16;
 
-    /* A sixteenth note is a quarter of a beat: 60 / (bpm * 4) seconds. */
-    set_step_period(seq,
-                    ((uint64_t)15u * ctx->sample_rate) * 65536u, tempo_q16);
+    update_step_period(ctx);
+}
+
+void kr55_pattern_set_swing(struct kr55_context_s *ctx, int32_t swing_q16)
+{
+    if (ctx == 0) {
+        return;
+    }
+    if (swing_q16 < 0) {
+        swing_q16 = 0;
+    }
+    if (swing_q16 > 65536) {
+        swing_q16 = 65536;
+    }
+    ctx->sequencer.swing_q16 = (uint32_t)swing_q16;
+}
+
+void kr55_pattern_set_swing_mode(struct kr55_context_s *ctx, uint8_t mode)
+{
+    if (ctx == 0) {
+        return;
+    }
+    if (mode >= (uint8_t)KRYPTON_SWING_MODE_COUNT) {
+        return;
+    }
+    ctx->sequencer.swing_mode = mode;
 }
 
 void kr55_pattern_set_sample_rate(struct kr55_context_s *ctx)
@@ -119,6 +225,110 @@ void kr55_pattern_set_sample_rate(struct kr55_context_s *ctx)
         return;
     }
     kr55_pattern_set_tempo(ctx, ctx->sequencer.tempo_q16);
+}
+
+/* The main pattern length after the special beat buttons have had their
+ * say. A forced meter resets the hardware step counter before the stored
+ * block ends, so the first 24 (3/4) or 20 (5/4) musical steps are used. */
+static uint8_t main_steps_for(const struct kr55_sequencer *seq,
+                              const struct kr55_pattern *pattern)
+{
+    uint8_t steps;
+
+    if (pattern == 0) {
+        return 0u;
+    }
+    steps = pattern->steps;
+    if ((seq->meter == (uint8_t)KR55_METER_TRIPLE) && (steps > 24u)) {
+        steps = 24u;
+    } else if ((seq->meter == (uint8_t)KR55_METER_FIVE_FOUR) && (steps > 20u)) {
+        steps = 20u;
+    }
+    return steps;
+}
+
+/* The panel's diode chain gives the upper-row button priority over the lower
+ * one in the same column, and the rightmost button priority over the rest.
+ * The panel layout puts groups 9-16 in the upper row and groups 1-8 below
+ * them, so the rule is exactly "the highest group number wins". */
+static uint8_t priority_group(uint16_t buttons)
+{
+    uint8_t group;
+
+    for (group = (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT; group > 0u; group--) {
+        if ((buttons & ((uint16_t)1u << (group - 1u))) != 0u) {
+            return (uint8_t)(group - 1u);
+        }
+    }
+    return 0u;
+}
+
+static uint8_t meter_for(uint16_t buttons, uint8_t selected)
+{
+    uint16_t five_four = (uint16_t)1u << (uint8_t)KRYPTON_GROUP_3_5_4;
+    uint16_t ballad = (uint16_t)1u << (uint8_t)KRYPTON_GROUP_2_BALLAD;
+    uint16_t waltz = (uint16_t)1u << (uint8_t)KRYPTON_GROUP_1_WALTZ;
+
+    if ((selected == (uint8_t)KRYPTON_GROUP_3_5_4) ||
+        ((buttons & five_four) != 0u)) {
+        return (uint8_t)KR55_METER_FIVE_FOUR;
+    }
+    if (selected == (uint8_t)KRYPTON_GROUP_1_WALTZ) {
+        return (uint8_t)KR55_METER_PATTERN;
+    }
+    if (selected == (uint8_t)KRYPTON_GROUP_2_BALLAD) {
+        return ((buttons & waltz) != 0u) ? (uint8_t)KR55_METER_TRIPLE
+                                         : (uint8_t)KR55_METER_PATTERN;
+    }
+    if (((buttons & ballad) != 0u) || ((buttons & waltz) != 0u)) {
+        return (uint8_t)KR55_METER_TRIPLE;
+    }
+    return (uint8_t)KR55_METER_PATTERN;
+}
+
+static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
+                            uint8_t variation)
+{
+    struct kr55_sequencer *seq = &ctx->sequencer;
+    uint8_t selected;
+
+    if ((variation >= (uint8_t)KRYPTON_VARIATION_COUNT) || (buttons == 0u)) {
+        return;
+    }
+
+    selected = priority_group(buttons);
+    seq->group = selected;
+    seq->variation = variation;
+    seq->meter = meter_for(buttons, selected);
+    seq->pattern = kr55_pattern_lookup(selected, variation);
+    seq->steps = main_steps_for(seq, seq->pattern);
+    seq->intro = kr55_pattern_intro(selected);
+    seq->fill = kr55_pattern_fill(selected);
+
+    /* The 5/4 intro and fill-in are the same curve, so the left lamp can stay
+     * on and either press plays that single curve. */
+    if ((seq->meter == (uint8_t)KR55_METER_FIVE_FOUR) && (seq->intro != 0)) {
+        seq->fill = seq->intro;
+    }
+
+    /* Holding the Swing button with a group to its right selects the right
+     * group but also applies the swing amount, as the manual describes. The
+     * right group always has a higher number than Swing (group 10). */
+    seq->swing_auto =
+        ((buttons & ((uint16_t)1u << (uint8_t)KRYPTON_GROUP_10_SWING)) != 0u) &&
+                (selected > (uint8_t)KRYPTON_GROUP_10_SWING)
+            ? 1u
+            : 0u;
+
+    set_main_active(seq, 0u);
+    seq->fill_pending = 0u;
+    seq->short_pending = 0u;
+
+    /* A selection restarts the playhead at the first step. */
+    seq->started = 0u;
+    seq->step_pos = 0u;
+    update_step_period(ctx);
+    update_lamps(seq);
 }
 
 void kr55_pattern_init(struct kr55_context_s *ctx)
@@ -132,16 +342,10 @@ void kr55_pattern_init(struct kr55_context_s *ctx)
 
     memset(seq, 0, sizeof(*seq));
     seq->tempo_q16 = KR55_DEFAULT_TEMPO_Q16;
-    seq->group = (uint8_t)KRYPTON_GROUP_1_WALTZ;
-    seq->variation = (uint8_t)KRYPTON_VARIATION_A;
-    seq->pattern = kr55_pattern_lookup(seq->group, seq->variation);
-    seq->steps = (seq->pattern != 0) ? seq->pattern->steps : 0u;
-    seq->active = seq->pattern;
-    seq->active_steps = seq->steps;
-    seq->intro = kr55_pattern_intro(seq->group);
-    seq->fill = kr55_pattern_fill(seq->group);
-
-    kr55_pattern_set_tempo(ctx, KR55_DEFAULT_TEMPO_Q16);
+    seq->swing_mode = (uint8_t)KRYPTON_SWING_ONLY;
+    apply_selection(ctx,
+                    (uint16_t)1u << (uint8_t)KRYPTON_GROUP_1_WALTZ,
+                    (uint8_t)KRYPTON_VARIATION_A);
 }
 
 unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte)
@@ -241,6 +445,13 @@ static void update_lamps(struct kr55_sequencer *seq)
 {
     uint8_t lamps = 0u;
 
+    /* In 5/4 the intro and fill-in are the same curve, so the hardware keeps
+     * the left lamp on instead of switching to the right one. */
+    if (seq->meter == (uint8_t)KR55_METER_FIVE_FOUR) {
+        seq->lamps = KR55_LAMP_LEFT_INTRO;
+        return;
+    }
+
     if (seq->running == 0u) {
         if (seq->intro != 0) {
             lamps |= KR55_LAMP_LEFT_INTRO;
@@ -268,34 +479,25 @@ static void set_main_active(struct kr55_sequencer *seq, uint8_t step)
     seq->step = step;
 }
 
-void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
-                         uint8_t variation)
+void kr55_pattern_select_buttons(struct kr55_context_s *ctx, uint16_t buttons,
+                                 uint8_t variation)
 {
-    struct kr55_sequencer *seq;
-
     if (ctx == 0) {
         return;
     }
-    if ((group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) ||
-        (variation >= (uint8_t)KRYPTON_VARIATION_COUNT)) {
+    apply_selection(ctx, buttons, variation);
+}
+
+void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
+                         uint8_t variation)
+{
+    if (ctx == 0) {
         return;
     }
-    seq = &ctx->sequencer;
-
-    seq->group = group;
-    seq->variation = variation;
-    seq->pattern = kr55_pattern_lookup(group, variation);
-    seq->steps = (seq->pattern != 0) ? seq->pattern->steps : 0u;
-    seq->intro = kr55_pattern_intro(group);
-    seq->fill = kr55_pattern_fill(group);
-    set_main_active(seq, 0u);
-    seq->fill_pending = 0u;
-    seq->short_pending = 0u;
-
-    /* A selection restarts the playhead at the first step. */
-    seq->started = 0u;
-    seq->step_pos = 0u;
-    update_lamps(seq);
+    if (group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) {
+        return;
+    }
+    apply_selection(ctx, (uint16_t)1u << group, variation);
 }
 
 void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
@@ -319,10 +521,10 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
      * pattern is shorter, wrap the current step into it. */
     seq->variation = variation;
     seq->pattern = pattern;
-    seq->steps = pattern->steps;
+    seq->steps = main_steps_for(seq, pattern);
     if (seq->mode == (uint8_t)KR55_MODE_MAIN) {
         seq->active = pattern;
-        seq->active_steps = pattern->steps;
+        seq->active_steps = seq->steps;
         if (seq->step >= seq->steps) {
             seq->step = 0u;
         }

@@ -19,6 +19,8 @@
  *   --silence [path]    render silence, check it, and write a WAV file
  *   --rhythm [path]     check and render two bars of the Rumba pattern
  *   --intro-fill [path] render intro, normal Rumba and a fill-in
+ *   --panel             verify the panel priority, beat and swing rules
+ *   --rhythms           check every main rhythm and intro/fill-in table
  *
  * Exit status is 0 when every check passed, 1 otherwise.
  */
@@ -2436,6 +2438,119 @@ static int command_rhythm(const char *path, krypton_variation render_variation)
     return failures == 0 ? 0 : 1;
 }
 
+static int command_rhythms(void)
+{
+    struct kr55_context_s *ctx = context_new();
+    const uint32_t sample_rate = KRYPTON_DEFAULT_SAMPLE_RATE;
+    size_t frames = (size_t)(sample_rate / 2u);
+    int16_t *buffer = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    unsigned int group;
+    unsigned int variation;
+    int before = failures;
+
+    if (buffer == 0) {
+        free(ctx);
+        fail("out of memory");
+        return 1;
+    }
+    kr55_init(ctx, sample_rate);
+    krypton_set_tempo((krypton_context)ctx, 120u, 0u);
+
+    /* Every main pattern exists, has the documented length, and its decoded
+     * hits are not all rests. The three variations of a group are checked. */
+    for (group = 0u; group < (unsigned int)KRYPTON_RHYTHM_GROUP_COUNT;
+         group++) {
+        uint8_t expected;
+
+        if (group == (unsigned int)KRYPTON_GROUP_1_WALTZ) {
+            expected = 24u;
+        } else if (group == (unsigned int)KRYPTON_GROUP_3_5_4) {
+            expected = 20u;
+        } else {
+            expected = 32u;
+        }
+
+        for (variation = 0u;
+             variation < (unsigned int)KRYPTON_VARIATION_COUNT; variation++) {
+            const struct kr55_pattern *pattern =
+                kr55_pattern_lookup((uint8_t)group, (uint8_t)variation);
+            unsigned int step;
+            int hits = 0;
+
+            if ((pattern == 0) || (pattern->steps != expected)) {
+                failf("main pattern group %u variation %u is missing or "
+                      "has %u steps",
+                      group + 1u, variation,
+                      (unsigned int)(pattern != 0 ? pattern->steps : 0u));
+                continue;
+            }
+            for (step = 0u; step < pattern->steps; step++) {
+                if (kr55_pattern_step_voices((uint8_t)group,
+                                             pattern->rom[step]) != 0u) {
+                    hits = 1;
+                    break;
+                }
+            }
+            if (hits == 0) {
+                failf("main pattern group %u variation %u has no hits",
+                      group + 1u, variation);
+                continue;
+            }
+
+            krypton_select_rhythm((krypton_context)ctx,
+                                  (krypton_rhythm_group)group,
+                                  (krypton_variation)variation);
+            krypton_start((krypton_context)ctx);
+            krypton_process((krypton_context)ctx, buffer, frames);
+            if (buffer_is_silent(buffer, frames) != 0) {
+                failf("main pattern group %u variation %u rendered silence",
+                      group + 1u, variation);
+            }
+        }
+    }
+
+    /* The per-group intros and fill-ins are stored once, not per variation. */
+    for (group = 0u; group < (unsigned int)KRYPTON_RHYTHM_GROUP_COUNT;
+         group++) {
+        const struct kr55_pattern *intro =
+            kr55_pattern_intro((uint8_t)group);
+        const struct kr55_pattern *fill = kr55_pattern_fill((uint8_t)group);
+        uint8_t expected =
+            (group == (unsigned int)KRYPTON_GROUP_3_5_4) ? 20u : 16u;
+        unsigned int step;
+        int intro_hits = 0;
+        int fill_hits = 0;
+
+        if ((intro == 0) || (intro->steps != expected) || (fill == 0) ||
+            (fill->steps != expected)) {
+            failf("intro/fill for group %u is missing or has the wrong length",
+                  group + 1u);
+            continue;
+        }
+        for (step = 0u; step < expected; step++) {
+            if (kr55_pattern_step_voices((uint8_t)group, intro->rom[step]) !=
+                0u) {
+                intro_hits = 1;
+            }
+            if (kr55_pattern_step_voices((uint8_t)group, fill->rom[step]) !=
+                0u) {
+                fill_hits = 1;
+            }
+        }
+        if ((intro_hits == 0) || (fill_hits == 0)) {
+            failf("intro/fill for group %u has no hits", group + 1u);
+        }
+    }
+
+    if (failures == before) {
+        ok("all 48 main rhythms, 16 intros and 16 fill-ins decode and play");
+    }
+
+    free(buffer);
+    free(ctx);
+    return failures == 0 ? 0 : 1;
+}
+
 /* Run the sequencer to the next step boundary through the internal tick. The
  * step period is a whole-plus-fraction sample count, so this is independent of
  * the fractional frame arithmetic an audio render would need. */
@@ -2460,6 +2575,245 @@ static void tick_steps(struct kr55_context_s *ctx, unsigned int count)
     for (i = 0u; i < count; i++) {
         tick_one_step(ctx);
     }
+}
+
+
+static uint16_t button_bit(krypton_rhythm_group group)
+{
+    return (uint16_t)((uint16_t)1u << (unsigned int)group);
+}
+
+static int command_panel(void)
+{
+    struct kr55_context_s *ctx = context_new();
+    uint16_t all_buttons = (uint16_t)((1u << KRYPTON_RHYTHM_GROUP_COUNT) - 1u);
+    uint32_t rumba_whole;
+    uint8_t rumba_steps;
+    unsigned int len_even;
+    unsigned int len_odd;
+
+    kr55_init(ctx, 0);
+
+    /* Physical priority: upper row first, then rightmost. In panel order that
+     * is simply the largest group number. */
+    kr55_pattern_select_buttons(ctx,
+                                (uint16_t)(button_bit(KRYPTON_GROUP_1_WALTZ) |
+                                           button_bit(KRYPTON_GROUP_2_BALLAD) |
+                                           button_bit(KRYPTON_GROUP_3_5_4)),
+                                (uint8_t)KRYPTON_VARIATION_A);
+    if (ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_3_5_4) {
+        fail("the rightmost/upper button did not win the group priority");
+    } else {
+        ok("the panel group priority picks the upper/rightmost button");
+    }
+
+    kr55_pattern_select_buttons(ctx, all_buttons,
+                                (uint8_t)KRYPTON_VARIATION_C);
+    if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_C)) {
+        fail("the highest panel button and variation did not win");
+    } else {
+        ok("the highest panel button and the A/B/C bank both apply");
+    }
+
+    /* The special beat buttons force triple time or 5/4 on another group. */
+    kr55_pattern_select_buttons(ctx,
+                                (uint16_t)(button_bit(KRYPTON_GROUP_1_WALTZ) |
+                                           button_bit(
+                                               KRYPTON_GROUP_16_DISCO_1_2_3)),
+                                (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (ctx->sequencer.meter != (uint8_t)KR55_METER_TRIPLE) ||
+        (ctx->sequencer.steps != 24u)) {
+        fail("Waltz + Disco did not make a triple-time Disco");
+    } else {
+        ok("Waltz combined with another group forces triple time");
+    }
+
+    kr55_pattern_select_buttons(ctx,
+                                (uint16_t)(button_bit(KRYPTON_GROUP_2_BALLAD) |
+                                           button_bit(
+                                               KRYPTON_GROUP_16_DISCO_1_2_3)),
+                                (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (ctx->sequencer.meter != (uint8_t)KR55_METER_TRIPLE) ||
+        (ctx->sequencer.steps != 24u)) {
+        fail("Ballad + Disco did not make a triple-time Disco");
+    } else {
+        ok("Ballad combined with another group forces triple time");
+    }
+
+    kr55_pattern_select_buttons(ctx,
+                                (uint16_t)(button_bit(KRYPTON_GROUP_3_5_4) |
+                                           button_bit(
+                                               KRYPTON_GROUP_16_DISCO_1_2_3)),
+                                (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (ctx->sequencer.meter != (uint8_t)KR55_METER_FIVE_FOUR) ||
+        (ctx->sequencer.steps != 20u)) {
+        fail("5/4 + Disco did not make a 5/4 Disco");
+    } else {
+        ok("5/4 combined with another group forces five-four");
+    }
+
+    kr55_pattern_select_buttons(ctx,
+                                (uint16_t)(button_bit(KRYPTON_GROUP_3_5_4) |
+                                           button_bit(KRYPTON_GROUP_2_BALLAD) |
+                                           button_bit(
+                                               KRYPTON_GROUP_16_DISCO_1_2_3)),
+                                (uint8_t)KRYPTON_VARIATION_A);
+    if (ctx->sequencer.meter != (uint8_t)KR55_METER_FIVE_FOUR) {
+        fail("the beat priority did not put 5/4 ahead of Ballad");
+    } else {
+        ok("the beat priority puts 5/4 ahead of Ballad and Waltz");
+    }
+
+    /* A plain group keeps its stored length; Ballad alone is 4/4, not 3/4. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.meter != (uint8_t)KR55_METER_PATTERN) ||
+        (ctx->sequencer.steps != 32u)) {
+        fail("a plain 4/4 group lost its stored length");
+    } else {
+        ok("a plain group keeps its stored length");
+    }
+
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_2_BALLAD,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.meter != (uint8_t)KR55_METER_PATTERN) ||
+        (ctx->sequencer.steps != 32u)) {
+        fail("Ballad alone was changed to triple time");
+    } else {
+        ok("Ballad alone stays in its stored 4/4 metre");
+    }
+
+    /* Ballad plays at half tempo: its straight step is twice as long. */
+    kr55_pattern_set_tempo(ctx, KR55_DEFAULT_TEMPO_Q16);
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    rumba_whole = ctx->sequencer.step_whole;
+    rumba_steps = ctx->sequencer.steps;
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_2_BALLAD,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    if ((rumba_whole == 0u) ||
+        (ctx->sequencer.step_whole < (2u * rumba_whole - 1u)) ||
+        (ctx->sequencer.step_whole > (2u * rumba_whole + 1u))) {
+        fail("Ballad did not halve the tempo");
+    } else {
+        ok("Ballad halves the tempo");
+    }
+    if (rumba_steps != 32u) {
+        fail("the Rumba pattern length changed unexpectedly");
+    }
+
+    /* Tempo limits are the panel's 38..380 BPM. */
+    krypton_set_tempo((krypton_context)ctx, 1u, 0u);
+    if (ctx->sequencer.tempo_q16 != KR55_MIN_TEMPO_Q16) {
+        fail("the low tempo was not clamped to 38 BPM");
+    } else {
+        ok("the tempo clamps at 38 BPM");
+    }
+    krypton_set_tempo((krypton_context)ctx, 500u, 0u);
+    if (ctx->sequencer.tempo_q16 != KR55_MAX_TEMPO_Q16) {
+        fail("the high tempo was not clamped to 380 BPM");
+    } else {
+        ok("the tempo clamps at 380 BPM");
+    }
+    krypton_set_tempo((krypton_context)ctx, 120u, 0u);
+
+    /* Swing lengthens the first step of each pair and shortens the second.
+     * In SWING_ONLY it leaves a non-swing group straight. */
+    krypton_set_swing_mode((krypton_context)ctx, KRYPTON_SWING_ONLY);
+    krypton_set_swing((krypton_context)ctx, 65536);
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    krypton_start((krypton_context)ctx);
+    len_even = ctx->sequencer.step_samples;
+    tick_one_step(ctx);
+    len_odd = ctx->sequencer.step_samples;
+    if ((len_even > len_odd + 1u) || (len_odd > len_even + 1u)) {
+        fail("SWING ONLY swung a non-swing group");
+    } else {
+        ok("SWING ONLY leaves a non-swing group straight");
+    }
+
+    krypton_set_swing_mode((krypton_context)ctx, KRYPTON_SWING_ALL_RHYTHMS);
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    krypton_start((krypton_context)ctx);
+    len_even = ctx->sequencer.step_samples;
+    tick_one_step(ctx);
+    len_odd = ctx->sequencer.step_samples;
+    if ((len_even <= len_odd) || ((len_even - len_odd) < 100u)) {
+        fail("ALL RHYTHMS did not swing a non-swing group");
+    } else {
+        ok("ALL RHYTHMS swings any group");
+    }
+
+    krypton_set_swing_mode((krypton_context)ctx, KRYPTON_SWING_ONLY);
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_10_SWING,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    krypton_start((krypton_context)ctx);
+    len_even = ctx->sequencer.step_samples;
+    tick_one_step(ctx);
+    len_odd = ctx->sequencer.step_samples;
+    if ((len_even <= len_odd) || ((len_even - len_odd) < 100u)) {
+        fail("SWING ONLY did not swing the Swing group");
+    } else {
+        ok("SWING ONLY swings the Swing group");
+    }
+
+    /* Holding Swing with a button to its right selects that group and applies
+     * the swing amount even when the switch is in SWING ONLY. */
+    kr55_pattern_select_buttons(ctx,
+                                (uint16_t)(button_bit(
+                                               KRYPTON_GROUP_10_SWING) |
+                                           button_bit(
+                                               KRYPTON_GROUP_16_DISCO_1_2_3)),
+                                (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (ctx->sequencer.swing_auto == 0u)) {
+        fail("Swing + Disco did not select Disco with swing");
+    } else {
+        ok("Swing combined with a group to its right selects it with swing");
+    }
+    krypton_start((krypton_context)ctx);
+    len_even = ctx->sequencer.step_samples;
+    tick_one_step(ctx);
+    len_odd = ctx->sequencer.step_samples;
+    if ((len_even <= len_odd) || ((len_even - len_odd) < 100u)) {
+        fail("the Swing button did not apply the swing amount");
+    } else {
+        ok("the Swing button combination applies the swing amount");
+    }
+
+    /* 5/4 keeps the left lamp on, and the intro and fill-in are one curve. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_3_5_4,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.intro == 0) ||
+        (ctx->sequencer.intro != ctx->sequencer.fill) ||
+        (krypton_intro_fill_lamps((krypton_context)ctx) !=
+         KRYPTON_LAMP_INTRO)) {
+        fail("5/4 does not share its intro/fill-in curve or lamp");
+    } else {
+        ok("5/4 shares the intro/fill-in curve and keeps the left lamp on");
+    }
+
+    /* A selection resets the playhead. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    krypton_start((krypton_context)ctx);
+    tick_steps(ctx, 3u);
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.step != 0u) || (ctx->sequencer.started != 0u)) {
+        fail("selecting a pattern did not reset the playhead");
+    } else {
+        ok("selecting a pattern resets the playhead");
+    }
+
+    free(ctx);
+    return failures == 0 ? 0 : 1;
 }
 
 static int command_intro_fill(const char *path)
@@ -2732,6 +3086,9 @@ static void usage(const char *program)
            "  --intro-fill [path]\n"
            "                     render intro, normal Rumba and a fill-in\n"
            "                     (default: build/rumba-intro-fill.wav)\n"
+           "  --panel            verify the panel priority, beat and swing\n"
+           "                     rules, the Ballad tempo and the tempo range\n"
+           "  --rhythms          check every main rhythm and intro/fill-in table\n"
            "  --help             this text\n");
 }
 
@@ -2816,6 +3173,12 @@ int main(int argc, char **argv)
                              : "build/rumba.wav";
         }
         return command_rhythm(path, variation);
+    }
+    if (strcmp(command, "--panel") == 0) {
+        return command_panel();
+    }
+    if (strcmp(command, "--rhythms") == 0) {
+        return command_rhythms();
     }
     if (strcmp(command, "--intro-fill") == 0) {
         if (argc > 2) {

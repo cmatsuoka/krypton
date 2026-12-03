@@ -378,6 +378,17 @@ void krypton_select_rhythm(krypton_context handle, krypton_rhythm_group group,
     kr55_pattern_select(ctx, (uint8_t)group, (uint8_t)variation);
 }
 
+void krypton_select_rhythms(krypton_context handle, uint16_t group_buttons,
+                            krypton_variation variation)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_pattern_select_buttons(ctx, group_buttons, (uint8_t)variation);
+}
+
 void krypton_set_variation(krypton_context handle, krypton_variation variation)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
@@ -422,6 +433,26 @@ void krypton_set_tempo(krypton_context handle, uint16_t bpm, uint16_t frac_q16)
         return;
     }
     kr55_pattern_set_tempo(ctx, ((uint32_t)bpm * 65536u) + (uint32_t)frac_q16);
+}
+
+void krypton_set_swing(krypton_context handle, int32_t swing_q16)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_pattern_set_swing(ctx, swing_q16);
+}
+
+void krypton_set_swing_mode(krypton_context handle, krypton_swing_mode mode)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_pattern_set_swing_mode(ctx, (uint8_t)mode);
 }
 
 int krypton_running(const krypton_context handle)

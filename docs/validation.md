@@ -445,6 +445,23 @@ notes, so its intro and fill-in rows are identical.
 The byte-for-byte ROM match confirms both the chart transcription and the
 library table independently of the step-by-step comparison.
 
+### Panel rules
+
+`krypton_test --panel` drives the panel logic directly rather than through the
+chart:
+
+- the highest group number wins the multi-button priority (the upper row, then
+  the rightmost button);
+- Waltz/Ballad combined with another group force triple time and 5/4 forces
+  five-four, with `5/4` ahead of Ballad and Waltz when several are held;
+- Ballad alone keeps its stored 4/4 pattern but doubles the step period;
+- the tempo clamps at 38 and 380 BPM;
+- `SWING ONLY` leaves a non-swing group straight, `ALL RHYTHMS` swings it, and
+  the Swing group always swings; holding Swing with a group to its right
+  selects that group with the swing amount applied;
+- 5/4 shares one intro/fill curve and keeps the left lamp on;
+- selecting a pattern resets the playhead.
+
 ### Pattern discrepancies
 
 - **Patterns**: none. The 48 main rhythms and the 16 intro/fill-in figures
@@ -464,7 +481,10 @@ make check
 `build/open_hat.wav`, `build/low_conga.wav`, `build/high_conga.wav`,
 `build/bass_tom.wav`, `build/tom_tom.wav`, `build/cowbell.wav`,
 `build/rimshot.wav` and `build/claves.wav`, and `krypton_test --hats` checks
-the closed/open interaction. The pattern tables are checked with:
+the closed/open interaction. `krypton_test --panel` checks the panel
+combination, beat, swing and tempo rules, and `krypton_test --rhythms` checks
+that every main pattern, intro and fill-in table decodes and plays. The pattern
+tables are also checked against the chart with:
 
 ```sh
 tools/validate_rhythms.py                   # chart transcription vs library

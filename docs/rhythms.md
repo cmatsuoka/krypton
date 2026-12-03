@@ -24,6 +24,40 @@ During the last two beats of the second measure the left lamp lights again and
 a press plays the tail of the intro up to the bar line instead — the short
 fill — after which the main pattern resumes on the next measure.
 
+## Panel selection and beat
+
+The sixteen group buttons are arranged in two rows of eight. The upper row
+holds groups 9-16 and the lower row groups 1-8, so the manual's "rightmost
+wins, upper wins" rule is the same as the highest group number winning. The
+library exposes that as a bit mask: bit `n` is the button of group `n + 1`.
+
+The special beat buttons modify the group that wins the selection:
+
+- `WALTZ` or `BALLAD` combined with another group forces triple time. The main
+  pattern is cut to its first 24 steps, which is the hardware's early reset of
+  the 32-step counter.
+- `5/4` combined with another group forces five-four. The main pattern is cut
+  to its first 20 steps, and the intro and fill-in become one curve so the left
+  lamp stays on.
+- When several beat buttons are held, the order is `5/4`, then Ballad, then
+  Waltz.
+
+Ballad alone stays in its stored 4/4 metre but plays at half tempo. Holding
+the Swing button (group 10) together with a group to its right selects the
+right group and applies the swing amount to it.
+
+## Swing
+
+The Swing Beat knob is a Q16 amount from 0 (straight) to 65536 (maximum). In
+`SWING ONLY` it affects the Swing group; in `ALL RHYTHMS` it affects every
+group. A held Swing button applies it to the selected right-hand group
+regardless of the switch.
+
+Swing lengthens the first sixteenth of each pair and shortens the second by
+the same number of samples. A full amount delays the off-beat by one third of
+a straight step, giving a 2:1 long-short pair, so each pair keeps the exact
+straight duration and the clock does not drift.
+
 ## Voice codes
 
 | Code | Voice | Code | Voice |
