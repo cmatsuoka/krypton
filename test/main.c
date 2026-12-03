@@ -14,8 +14,8 @@
  *   --noise             confirm the red-noise 3-8 kHz band is not starved
  *   --shaper            verify the soft clip, the kick saturator and the kick
  *                       DC blocker
- *   --mixer             verify the six group gains, the master volume, output
- *                       saturation and mono delivery
+ *   --mixer             verify the group and instrument gains, the pans, the
+ *                       master volume, output saturation and centre delivery
  *   --silence [path]    render silence, check it, and write a WAV file
  *   --rhythm [path]     check and render two bars of the Rumba pattern
  *   --intro-fill [path] render intro, normal Rumba and a fill-in
@@ -1940,6 +1940,76 @@ static int16_t *render_all_gains(size_t frames, uint32_t fs,
     return buf;
 }
 
+/* Render one voice at the given per-instrument gain, over the default pans. */
+static int16_t *render_voice_instr_gain(krypton_instr instr, size_t frames,
+                                        uint32_t fs, int32_t gain_q16)
+{
+    krypton_context ctx = krypton_create_context(fs);
+    int16_t *buf;
+
+    if (ctx == 0) {
+        return 0;
+    }
+    buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    if (buf == 0) {
+        krypton_destroy_context(ctx);
+        return 0;
+    }
+
+    krypton_set_instr_gain(ctx, instr, gain_q16);
+    krypton_trigger(ctx, instr, 127u);
+    krypton_process(ctx, buf, frames);
+    krypton_destroy_context(ctx);
+    return buf;
+}
+
+/* Render one voice with its per-instrument pan set, over the unity gains. The
+ * master is lowered so the doubled hard-panned peak cannot reach the output
+ * rail; the pan test relies on the pan law, not on the headroom. */
+static int16_t *render_voice_pan(krypton_instr instr, size_t frames,
+                                 uint32_t fs, int32_t pan_q16,
+                                 int32_t master_q16)
+{
+    krypton_context ctx = krypton_create_context(fs);
+    int16_t *buf;
+
+    if (ctx == 0) {
+        return 0;
+    }
+    buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    if (buf == 0) {
+        krypton_destroy_context(ctx);
+        return 0;
+    }
+
+    krypton_set_master_volume(ctx, master_q16);
+    krypton_set_instr_pan(ctx, instr, pan_q16);
+    krypton_trigger(ctx, instr, 127u);
+    krypton_process(ctx, buf, frames);
+    krypton_destroy_context(ctx);
+    return buf;
+}
+
+/* Peak magnitude of one stereo channel. */
+static int channel_peak(const int16_t *buf, size_t frames, unsigned int channel)
+{
+    int peak = 0;
+    size_t i;
+
+    for (i = 0u; i < frames; i++) {
+        int value = buf[i * 2u + channel];
+
+        if (value < 0) {
+            value = -value;
+        }
+        if (value > peak) {
+            peak = value;
+        }
+    }
+    return peak;
+}
+
+
 static int buffer_is_silent(const int16_t *buf, size_t frames)
 {
     size_t i;
@@ -1991,6 +2061,37 @@ static int command_mixer(void)
     const size_t frames = fs / 10u;
     const size_t bytes = frames * 2u * sizeof(int16_t);
     size_t c;
+
+    {
+        krypton_context defaults_ctx = krypton_create_context(fs);
+        struct kr55_context_s *internal =
+            (struct kr55_context_s *)defaults_ctx;
+        unsigned int v;
+        int defaults_ok = (defaults_ctx != 0);
+
+        if (defaults_ctx == 0) {
+            fail("out of memory in the mixer defaults check");
+        } else {
+            for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+                if ((internal->mixer.instr_gain_q16[v] != KR55_Q16_ONE) ||
+                    (internal->mixer.instr_pan_q16[v] != KR55_Q16_ONE / 2) ||
+                    (internal->mixer.coef_left_q25[v] !=
+                     internal->mixer.coef_right_q25[v])) {
+                    defaults_ok = 0;
+                }
+            }
+            if (internal->mixer.master_q16 != KR55_Q16_ONE) {
+                defaults_ok = 0;
+            }
+            if (defaults_ok == 0) {
+                fail("a fresh mixer does not default to unity gains and "
+                     "centre pans");
+            } else {
+                ok("every instrument defaults to unity gain and centre pan");
+            }
+        }
+        krypton_destroy_context(defaults_ctx);
+    }
 
     for (c = 0u; c < sizeof(cases) / sizeof(cases[0]); c++) {
         int16_t *base = render_voice_gains(cases[c].instr, frames, fs,
@@ -2146,9 +2247,168 @@ static int command_mixer(void)
             } else {
                 ok("krypton_reset() restores the default gains");
             }
+
+            /* The fader writes its own instruments only: the hats take the
+             * Hi-hat value and the snare fader stays at unity. */
+            {
+                struct kr55_context_s *internal =
+                    (struct kr55_context_s *)ctx;
+
+                krypton_set_group_volume(ctx, KRYPTON_VOLUME_GROUP_HI_HAT,
+                                         KR55_Q16_ONE / 2);
+                if ((internal->mixer
+                         .instr_gain_q16[KRYPTON_INSTR_CLOSED_HAT] !=
+                     KR55_Q16_ONE / 2) ||
+                    (internal->mixer.instr_gain_q16[KRYPTON_INSTR_OPEN_HAT] !=
+                     KR55_Q16_ONE / 2) ||
+                    (internal->mixer.instr_gain_q16[KRYPTON_INSTR_SNARE] !=
+                     KR55_Q16_ONE)) {
+                    fail("a group volume did not reach only its own "
+                         "instruments");
+                } else {
+                    ok("a group volume writes its instruments only");
+                }
+            }
         }
         free(buf);
         free(after_reset);
+        krypton_destroy_context(ctx);
+    }
+
+    /* A voice rendered through its group fader matches one rendered through
+     * the instrument's own gain: both write the same stored level. */
+    {
+        int16_t *via_group =
+            render_voice_gains(KRYPTON_INSTR_SNARE, frames, fs, KR55_Q16_ONE,
+                               (int)KRYPTON_VOLUME_GROUP_SNARE,
+                               KR55_Q16_ONE / 2);
+        int16_t *via_instr =
+            render_voice_instr_gain(KRYPTON_INSTR_SNARE, frames, fs,
+                                    KR55_Q16_ONE / 2);
+
+        if ((via_group == 0) || (via_instr == 0)) {
+            fail("out of memory in the group-forward check");
+        } else if (memcmp(via_group, via_instr, bytes) != 0) {
+            fail("the group fader does not write the instrument gain");
+        } else {
+            ok("the group fader forwards to the instrument gains");
+        }
+        free(via_group);
+        free(via_instr);
+    }
+
+    /* The linear pan law: a centred voice appears equally in both channels,
+     * and a hard-panned voice is exactly twice as loud in its channel as a
+     * centred one. */
+    {
+        int16_t *centred = render_voice_pan(KRYPTON_INSTR_BASS_DRUM, frames, fs,
+                                            KR55_Q16_ONE / 2,
+                                            KR55_Q16_ONE / 2);
+        int16_t *hard_left =
+            render_voice_pan(KRYPTON_INSTR_BASS_DRUM, frames, fs, 0,
+                             KR55_Q16_ONE / 2);
+        int16_t *hard_right = render_voice_pan(KRYPTON_INSTR_BASS_DRUM, frames,
+                                               fs, KR55_Q16_ONE,
+                                               KR55_Q16_ONE / 2);
+        int centred_peak;
+        int left_peak;
+
+        if ((centred == 0) || (hard_left == 0) || (hard_right == 0)) {
+            fail("out of memory in the pan check");
+        } else {
+            centred_peak = channel_peak(centred, frames, 0u);
+            left_peak = channel_peak(hard_left, frames, 0u);
+
+            if ((centred_peak == 0) ||
+                (centred_peak != channel_peak(centred, frames, 1u))) {
+                fail("a centred voice is not equal in both channels");
+            } else {
+                ok("a centred voice is equal in both channels");
+            }
+            if ((centred_peak == 0) ||
+                (left_peak < (2 * centred_peak) - 1) ||
+                (left_peak > (2 * centred_peak) + 1)) {
+                printf("FAIL: the centre pan does not split the voice in half "
+                       "(peaks %d -> %d)\n",
+                       centred_peak, left_peak);
+                failures++;
+            } else {
+                ok("the centre pan splits the voice 0.5 / 0.5");
+            }
+            if ((left_peak == 0) ||
+                (channel_peak(hard_left, frames, 1u) != 0)) {
+                fail("pan 0 does not send a voice hard left");
+            } else {
+                ok("pan 0 sends a voice hard left");
+            }
+            if ((channel_peak(hard_right, frames, 1u) == 0) ||
+                (channel_peak(hard_right, frames, 0u) != 0)) {
+                fail("pan 1.0 does not send a voice hard right");
+            } else {
+                ok("pan 1.0 sends a voice hard right");
+            }
+        }
+        free(centred);
+        free(hard_left);
+        free(hard_right);
+    }
+
+    /* A per-instrument pan moves its own voice only. */
+    {
+        krypton_context ctx = krypton_create_context(fs);
+        int16_t *buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+
+        if ((ctx == 0) || (buf == 0)) {
+            fail("out of memory in the pan isolation check");
+            free(buf);
+            krypton_destroy_context(ctx);
+        } else {
+            krypton_set_instr_pan(ctx, KRYPTON_INSTR_BASS_DRUM, 0);
+            krypton_trigger(ctx, KRYPTON_INSTR_CLAVES, 127u);
+            krypton_process(ctx, buf, frames);
+            if ((channel_peak(buf, frames, 0u) == 0) ||
+                (channel_peak(buf, frames, 0u) !=
+                 channel_peak(buf, frames, 1u))) {
+                fail("panning one instrument moved another voice");
+            } else {
+                ok("a per-instrument pan moves its own voice only");
+            }
+        }
+        free(buf);
+        krypton_destroy_context(ctx);
+    }
+
+    /* A group pan writes every instrument of its group, symmetric with the
+     * group volume fader, and clamps like the per-instrument pan. */
+    {
+        krypton_context ctx = krypton_create_context(fs);
+        struct kr55_context_s *internal = (struct kr55_context_s *)ctx;
+
+        if (ctx == 0) {
+            fail("out of memory in the group pan check");
+        } else {
+            krypton_set_group_pan(ctx, KRYPTON_VOLUME_GROUP_HI_HAT, 0);
+            if ((internal->mixer.instr_pan_q16[KRYPTON_INSTR_CLOSED_HAT] != 0) ||
+                (internal->mixer.instr_pan_q16[KRYPTON_INSTR_OPEN_HAT] != 0) ||
+                (internal->mixer.instr_pan_q16[KRYPTON_INSTR_SNARE] !=
+                 KR55_Q16_ONE / 2)) {
+                fail("a group pan did not reach only its own instruments");
+            } else {
+                ok("a group pan writes its instruments only");
+            }
+            krypton_set_group_pan(ctx, (krypton_volume_group)99, 65536);
+            krypton_set_group_pan(ctx, KRYPTON_VOLUME_GROUP_HI_HAT, 100000);
+            if ((internal->mixer.instr_pan_q16[KRYPTON_INSTR_CLOSED_HAT] !=
+                 KR55_Q16_ONE) ||
+                (internal->mixer.instr_pan_q16[KRYPTON_INSTR_SNARE] !=
+                 KR55_Q16_ONE / 2)) {
+                fail("a group pan was not clamped or ignored an invalid "
+                     "group");
+            } else {
+                ok("a group pan clamps to hard right and ignores an invalid "
+                   "group");
+            }
+        }
         krypton_destroy_context(ctx);
     }
 
@@ -3204,6 +3464,8 @@ static int command_api(void)
     krypton_set_swing_mode(0, KRYPTON_SWING_ALL_RHYTHMS);
     krypton_set_master_volume(0, 65536);
     krypton_set_group_volume(0, KRYPTON_VOLUME_GROUP_BASS_DRUM, 65536);
+    krypton_set_instr_gain(0, KRYPTON_INSTR_BASS_DRUM, 65536);
+    krypton_set_instr_pan(0, KRYPTON_INSTR_BASS_DRUM, 32768);
     if ((krypton_running(0) != 0) ||
         (krypton_intro_fill_lamps(0) != 0u) ||
         (krypton_get_pattern_view(0, &view) != 0)) {
@@ -3358,6 +3620,44 @@ static int command_api(void)
     } else {
         ok("an invalid volume group is ignored");
     }
+
+    /* Instrument gain and pan clamping. */
+    krypton_set_instr_gain(ctx, (krypton_instr)99, 0);
+    krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
+    krypton_process(ctx, buf, frames);
+    if (buffer_is_silent(buf, frames)) {
+        fail("an invalid instrument index was not ignored");
+    } else {
+        ok("an invalid instrument index is ignored");
+    }
+    krypton_set_instr_gain(ctx, KRYPTON_INSTR_BASS_DRUM, -100);
+    krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
+    krypton_process(ctx, buf, frames);
+    if (!buffer_is_silent(buf, frames)) {
+        fail("a negative instrument gain is not clamped to silence");
+    } else {
+        ok("a negative instrument gain is clamped to silence");
+    }
+    krypton_set_instr_gain(ctx, KRYPTON_INSTR_BASS_DRUM, 7 * 65536);
+    if (internal->mixer.instr_gain_q16[KRYPTON_INSTR_BASS_DRUM] !=
+        4 * 65536) {
+        fail("an instrument gain was not clamped to 4.0");
+    } else {
+        ok("an instrument gain clamps to 4.0");
+    }
+    krypton_set_instr_gain(ctx, KRYPTON_INSTR_BASS_DRUM, 65536);
+    krypton_set_instr_pan(ctx, (krypton_instr)99, 0);
+    krypton_set_instr_pan(ctx, KRYPTON_INSTR_BASS_DRUM, -5);
+    if (internal->mixer.instr_pan_q16[KRYPTON_INSTR_BASS_DRUM] != 0) {
+        fail("a negative pan was not clamped to hard left");
+    }
+    krypton_set_instr_pan(ctx, KRYPTON_INSTR_BASS_DRUM, 100000);
+    if (internal->mixer.instr_pan_q16[KRYPTON_INSTR_BASS_DRUM] != 65536) {
+        fail("a pan above hard right was not clamped");
+    } else {
+        ok("the instrument pan clamps to 0..1 and ignores invalid indices");
+    }
+    krypton_set_instr_pan(ctx, KRYPTON_INSTR_BASS_DRUM, 65536 / 2);
     krypton_set_tempo(ctx, 1u, 0u);
     if (internal->sequencer.tempo_q16 != KR55_MIN_TEMPO_Q16) {
         fail("the tempo was not clamped to the panel minimum");
@@ -3536,8 +3836,9 @@ static void usage(const char *program)
            "  --instruments [dir] render and check the implemented voices\n"
            "                     (default dir: build)\n"
            "  --hats             confirm a closed-hat trigger cuts an open tail\n"
-           "  --mixer            verify the six group gains, master volume,\n"
-           "                     output saturation and mono delivery\n"
+           "  --mixer            verify the group and instrument gains, pans,\n"
+           "                     master volume, output saturation and centre\n"
+           "                     delivery\n"
            "  --silence [path]   render silence, check it and write a WAV file\n"
            "                     (default path: build/silence.wav)\n"
            "  --rhythm [path] [a|b|c]\n"

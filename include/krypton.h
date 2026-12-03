@@ -3,9 +3,11 @@
  *
  * The KR-55 is a twelve-voice analogue drum machine with a masked-ROM rhythm
  * sequencer. This library is an integer-only (32-bit fixed point)
- * reimplementation of its sound generation and rhythm engine. It renders a
- * mono mix into both channels of a caller-supplied interleaved stereo buffer.
- * It has no I/O and no floating point in the audio path or the API.
+ * reimplementation of its sound generation and rhythm engine. Every voice is
+ * scaled by a per-instrument gain and pan (the pan law is linear and centre
+ * is the default) under one master volume, rendered into a caller-supplied
+ * interleaved stereo buffer. It has no I/O and no floating point in the audio
+ * path or the API.
  *
  * A context is created with krypton_create_context(), which also builds the
  * shared full-period sine table on first use.
@@ -147,9 +149,11 @@ void krypton_set_sample_rate(krypton_context ctx, uint32_t sample_rate);
 /* Reset the context to its power-on defaults, keeping the sample rate. */
 void krypton_reset(krypton_context ctx);
 
-/* Render `frames` interleaved stereo frames into stereo_out. The engine is
- * mono, so the mono mix is written to both channels. A null context or a null
- * buffer writes silence. Must not run concurrently with a setter. */
+/* Render `frames` interleaved stereo frames into stereo_out. Each voice is
+ * scaled by its per-instrument gain and split by its pan position (a linear
+ * law: a centred voice, the default, is half in each channel), and the two
+ * channel sums share the master volume. A null context or a null buffer
+ * writes silence. Must not run concurrently with a setter. */
 void krypton_process(krypton_context ctx, int16_t *stereo_out, size_t frames);
 
 /* Trigger one voice. The hardware has no velocity control and the KR-55's
@@ -294,9 +298,37 @@ void krypton_set_master_volume(krypton_context ctx, int32_t volume_q16);
 
 /* Set one panel group volume. The argument is a Q16 linear gain in the range
  * 0..4 (0..262144); 1.0 is the default. Zero silences every voice in the
- * group. An invalid group is ignored. */
+ * group. The fader writes every instrument its group carries, so this call
+ * and krypton_set_instr_gain() drive the same stored levels. An invalid group
+ * is ignored. */
 void krypton_set_group_volume(krypton_context ctx, krypton_volume_group group,
                               int32_t volume_q16);
+
+/* Set one panel group pan in Q16: 0 is hard left, 65536 is hard right and
+ * 32768 — the default for every instrument — is centre. The pan law is linear.
+ * The group pan writes every instrument its group carries, symmetric with
+ * krypton_set_group_volume(), so this call and krypton_set_instr_pan() drive
+ * the same stored positions. Values outside 0..65536 are clamped and an
+ * invalid group is ignored. */
+void krypton_set_group_pan(krypton_context ctx, krypton_volume_group group,
+                           int32_t pan_q16);
+
+/* Set the gain of one instrument. The argument is a Q16 linear gain in the
+ * range 0..4 (0..262144); 1.0 is the default, zero is silence and values
+ * outside the range are clamped. The panel's group faders forward to these
+ * gains, so this is the level the instrument actually plays at. An instrument
+ * outside the enumerated range is ignored. */
+void krypton_set_instr_gain(krypton_context ctx, krypton_instr instr,
+                            int32_t gain_q16);
+
+/* Set the pan position of one instrument in Q16: 0 is hard left, 65536 is
+ * hard right and 32768 — the default for every instrument — is centre. The
+ * pan law is linear, so a centred voice is half in each channel. The pan
+ * takes effect at once, also on a voice that is already sounding. Values
+ * outside 0..65536 are clamped and an instrument outside the enumerated range
+ * is ignored. */
+void krypton_set_instr_pan(krypton_context ctx, krypton_instr instr,
+                           int32_t pan_q16);
 
 #ifdef __cplusplus
 }

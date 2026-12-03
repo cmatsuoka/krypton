@@ -1,0 +1,282 @@
+# API reference
+
+`libkrypton` is the static library (link with `-lkrypton`); a host includes
+`include/krypton.h` and touches nothing else. The header is self-contained,
+needs only `<stddef.h>` and `<stdint.h>`, and is C99.
+
+```c
+#include <krypton.h>   /* or "krypton.h" with -Iinclude */
+```
+
+## Conventions
+
+| Area | Rule |
+|---|---|
+| Public symbols | `krypton_` functions, `KRYPTON_` enums and macros |
+| Internal symbols | `kr55_` sources and symbols, never visible through the header |
+| Type names | no identifier ends in `_t`; structs are plain `struct` declarations; the context is the only `typedef`, `typedef void *krypton_context` |
+| Numeric API | integers only. Gains are Q16 linear multipliers (`65536` = 1.0), pan positions are Q16 (`32768` = centre), tempo is whole BPM plus a Q16 fraction, swing is a Q16 amount; audio is Q31 internally and Q15 on the wire |
+| Error handling | invalid arguments (null context, out-of-range enum, out-of-range value) are ignored or clamped as documented per call; nothing aborts or asserts |
+| Aliasing | not thread-safe; see Threading below |
+
+The `krypton_` / `kr55_` split means a host that includes only `krypton.h`
+never sees an internal name, and both this library and its sibling can be
+linked into one program without symbol collisions.
+
+## Version
+
+`KRYPTON_VERSION_MAJOR`, `KRYPTON_VERSION_MINOR` and `KRYPTON_VERSION_PATCH`
+pack into `KRYPTON_VERSION_NUMBER` as `0x00MMmmpp`, usable in `#if`.
+
+## Threading and allocation
+
+- **Not thread-safe.** One context must be used by one thread at a time;
+  `krypton_process()` and every setter (and trigger) must never run
+  concurrently with each other. The render call is the audio path; configure
+  the context before starting the stream.
+- **Allocation policy:** `krypton_create_context()` makes exactly one
+  allocation and the shared sine table's (both at setup);
+  `krypton_destroy_context()` releases them. `krypton_process()` and every
+  setter, trigger and accessor allocate nothing and cannot fail by
+  exhaustion. Release a context exactly once with
+  `krypton_destroy_context()`; a context used after its release is undefined
+  behaviour. `krypton_destroy_context(NULL)` is a no-op.
+
+## Context life cycle
+
+```c
+krypton_context krypton_create_context(uint32_t sample_rate);
+void            krypton_destroy_context(krypton_context ctx);
+void            krypton_set_sample_rate(krypton_context ctx, uint32_t sample_rate);
+void            krypton_reset(krypton_context ctx);
+```
+
+`krypton_create_context()` returns a ready context or `NULL` when the
+allocation fails. A `sample_rate` of 0 selects `KRYPTON_DEFAULT_SAMPLE_RATE`
+(44100 Hz). A `0` to the setter also selects the default. All engines,
+filters, envelopes and the step clock are rebuilt for the new rate; the
+selected pattern, tempo and gain settings survive, and a running sequencer
+reschedules cleanly at the new rate.
+
+`krypton_reset()` restores the power-on defaults (Waltz group variation A,
+120 BPM, no swing, unity gains, stopped) and clears every voice, keeping the
+sample rate.
+
+## Rendering
+
+```c
+void krypton_process(krypton_context ctx, int16_t *stereo_out, size_t frames);
+```
+
+Renders `frames` interleaved stereo frames into `stereo_out`. Every voice is
+scaled by its per-instrument gain and split by its pan position (a linear
+law: a centred voice, the default, is half in each channel), and the two
+channel sums share the master volume. The KR-55 has no velocity or accent
+control, so there is no velocity input anywhere.
+
+A null context, a null buffer or `frames == 0` renders silence (into the
+buffer when one exists) rather than failing, and the buffer is cleared in
+bounded chunks so the byte count cannot overflow `size_t` on 32-bit targets.
+The call is bounded-time: everything inside is per-sample integer work; no
+allocation, no locking.
+
+## Single-voice triggers
+
+```c
+void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity);
+void krypton_trigger_note(krypton_context ctx, uint8_t note, uint8_t velocity);
+```
+
+`krypton_trigger()` fires one of the `KRYPTON_INSTR_*` voices; an
+out-of-range instrument is ignored. The voice keys off the leading edge of
+the trigger exactly as the pattern sequencer's step pulses do, so it can be
+used both for manual drums and to layer a host's own events over the running
+sequencer.
+
+`krypton_trigger_note()` fires the voice mapped to a MIDI note number. The
+KR-55 has no MIDI, so the map is a project choice, assigned following the
+General MIDI percussion set and **pinned here**:
+
+| Note | Instrument |
+|---:|---|
+| 36 | bass drum (`KRYPTON_INSTR_BASS_DRUM`) |
+| 37 | rimshot (`KRYPTON_INSTR_RIMSHOT`) |
+| 38 | snare (`KRYPTON_INSTR_SNARE`) |
+| 41 | bass tom (`KRYPTON_INSTR_BASS_TOM`) |
+| 42 | closed hat (`KRYPTON_INSTR_CLOSED_HAT`) |
+| 45 | tom tom (`KRYPTON_INSTR_TOM_TOM`) |
+| 46 | open hat (`KRYPTON_INSTR_OPEN_HAT`) |
+| 49 | cymbal (`KRYPTON_INSTR_CYMBAL`) |
+| 56 | cowbell (`KRYPTON_INSTR_COWBELL`) |
+| 63 | high conga (`KRYPTON_INSTR_HIGH_CONGA`) |
+| 64 | low conga (`KRYPTON_INSTR_LOW_CONGA`) |
+| 75 | claves (`KRYPTON_INSTR_CLAVES`) |
+
+The same numbers are the `KRYPTON_NOTE_*` macros in the header, so a host can
+refer to the map without literals. Notes outside the map are ignored.
+
+The mapped open-hat note cuts a ringing open hat when the closed-hat note
+follows it, mirroring the hardware flip-flop — and the sequencer's closed-hat
+steps do the same.
+
+**Velocity** is accepted and discarded on both entry points. Any value
+triggers identically; `velocity = 0` is reserved for the gated voices if any
+are added later. This is deliberate: the KR-55's trigger line has no level
+information, and the pattern ROM has no accent track.
+
+## Rhythm selection and transport
+
+```c
+void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
+                           krypton_variation variation);
+void krypton_select_rhythms(krypton_context ctx, uint16_t group_buttons,
+                            krypton_variation variation);
+void krypton_set_variation(krypton_context ctx, krypton_variation variation);
+void krypton_start(krypton_context ctx);
+void krypton_stop(krypton_context ctx);
+void krypton_intro_fill(krypton_context ctx);
+unsigned int krypton_intro_fill_lamps(const krypton_context ctx);
+int krypton_running(const krypton_context ctx);
+```
+
+`krypton_select_rhythm()` picks one of the sixteen front-panel
+`KRYPTON_GROUP_1_*`–`KRYPTON_GROUP_16_*` buttons and one of its
+`KRYPTON_VARIATION_A/B/C` banks, and resets the playhead to the first step.
+
+`krypton_select_rhythms()` reproduces holding several group buttons at once:
+bit n of `group_buttons` is group n (`bit 0` = `KRYPTON_GROUP_1_WALTZ`). The
+panel's physical priority applies — upper row ahead of the lower, rightmost
+ahead of the rest, which is the highest set bit — and the special beat
+buttons of the held set force their meter on the winning group: `5/4` forces
+5/4 time (with the highest beat priority), `WALTZ`/`BALLAD` force triple
+time. Holding the Swing button with a group to its right selects that group
+and applies the swing amount for that selection.
+
+`krypton_set_variation()` changes the A/B/C bank without restarting the
+playhead, like the hardware's bank address lines; the new bank takes over at
+the current step.
+
+- `krypton_start()` begins the selected pattern at its first step.
+  Starting again while running restarts from the first step.
+- `krypton_stop()` halts the clock; voices already sounding decay normally,
+  as on the hardware.
+- `krypton_running()` is non-zero while the clock runs.
+
+`krypton_intro_fill()` is the panel's Intro/Fill-in button. Stopped, it plays
+the group's intro and continues into the main pattern (groups without a
+transcribed intro simply start the main pattern, and one without either does
+nothing). Running the main pattern, it requests the fill-in for the next
+measure; during the last two beats of the second measure the request plays
+the tail of the intro instead — the short fill — and the main pattern resumes
+on the next bar line. A press is ignored while an intro or fill is already
+playing.
+
+`krypton_intro_fill_lamps()` returns the two control lamps as
+`KRYPTON_LAMP_INTRO` (left) and `KRYPTON_LAMP_FILL_IN` (right) bits. Stopped,
+the intro lamp is lit when the group has an intro; running, the fill-in lamp
+is lit until the short-fill window opens, when the intro lamp returns. The
+5/4 group keeps the intro lamp lit because its intro and fill-in are the same
+stored curve. The lamps are pure status for a host UI; the sequencer keys off
+its own state.
+
+## Timing
+
+```c
+void krypton_set_tempo(krypton_context ctx, uint16_t bpm, uint16_t frac_q16);
+void krypton_set_swing(krypton_context ctx, int32_t swing_q16);
+void krypton_set_swing_mode(krypton_context ctx, krypton_swing_mode mode);
+```
+
+Tempo is a whole BPM value plus a Q16 fraction of one BPM
+(`frac_q16 = 0.25 BPM` is 16384). The panel range 38..380 BPM is a hard
+clamp. The step clock is an exact whole-plus-fraction sample period, so
+fractional tempos do not drift. `KRYPTON_GROUP_2_BALLAD` plays at half its
+panel tempo, as the hardware does.
+
+Swing is a Q16 amount from 0 (straight sixteenths) to 65536, the maximum
+feel: a 2:1 long-short pair, the off-beat sixteenth delayed by one third of a
+straight step. Values are clamped into 0..1. The switch position
+(`KRYPTON_SWING_ONLY`, `KRYPTON_SWING_ALL_RHYTHMS`) decides which patterns
+the amount applies to; a Swing-button combination always applies it for that
+selection.
+
+## Mixer
+
+```c
+void krypton_set_master_volume(krypton_context ctx, int32_t volume_q16);
+void krypton_set_group_volume(krypton_context ctx, krypton_volume_group group,
+                              int32_t volume_q16);
+void krypton_set_group_pan(krypton_context ctx, krypton_volume_group group,
+                           int32_t pan_q16);
+void krypton_set_instr_gain(krypton_context ctx, krypton_instr instr,
+                            int32_t gain_q16);
+void krypton_set_instr_pan(krypton_context ctx, krypton_instr instr,
+                           int32_t pan_q16);
+```
+
+The master scales the whole mix. The six `KRYPTON_VOLUME_GROUP_*` faders
+mirror the panel — bass drum; snare; cymbal; hi-hat; tom-tom/conga;
+rimshot/cowbell/claves — and write every instrument their group carries, so a
+group fader and `krypton_set_instr_gain()` drive the same stored level.
+Instrument gains run 0..4 (0..262144 in Q16) with 1.0 as the default and an
+invalid group or instrument ignored; zero is exact silence and gains above
+unity are headroom.
+
+Instrument pan is a position 0..1 (0..65536), where 0 is hard left, 65536 is
+hard right and 32768 — the default for every instrument — is centre. The pan
+law is linear, so a centred voice is half in each channel. The pan takes
+effect at once, also on a voice that is already sounding; values outside the
+range are clamped.
+
+`krypton_set_group_pan()` is the pan counterpart of the group fader: it writes
+the pan of every instrument its group carries, so it and
+`krypton_set_instr_pan()` drive the same stored positions. This is a host
+convenience — the panel faders set level only — but it keeps a whole group
+together when the host needs to place it in the stereo field.
+
+**Panel value vs DSP gain.** The panel controls are represented as plain Q16
+linear multipliers on the instrument and master buses, exactly as if a
+potentiometer fed a VCA. The per-instrument gains and pans are the same kind
+of value, a host convenience the panel itself has no room for; the group
+faders forward to the gains, so there is exactly one stored level per voice.
+The per-voice synthesis levels (the resistor-weighted per-voice trims of the
+hardware's summing network, the shaper drives and the like) are internal DSP
+constants tuned against the reference renders; they are not public and cannot
+be set. There is deliberately no master soft clip: wave-shaping belongs to the
+voices, and the mix has a single saturation at the Q31→Q15 output conversion
+so loud renders clamp rather than wrap.
+
+## Pattern view
+
+```c
+#define KRYPTON_PATTERN_MAX_STEPS 32
+
+struct krypton_pattern_view {
+    krypton_rhythm_group group;
+    krypton_variation variation;
+    unsigned int step_count;         /* 0, 20, 24 or 32 sixteenth steps */
+    unsigned int beats_per_measure;  /* 3, 4 or 5 */
+    unsigned int intro_available;
+    unsigned int fill_available;
+    uint32_t step_voices[KRYPTON_PATTERN_MAX_STEPS];
+};
+
+int krypton_get_pattern_view(const krypton_context ctx,
+                             struct krypton_pattern_view *view);
+```
+
+A read-only snapshot of the selected pattern for host UIs. `step_count` is
+the effective length after the beat buttons trimmed it (two 4/4 bars, a 3/4
+or a 5/4 measure); `beats_per_measure` is 3, 4 or 5 on the fixed
+sixteenth-note grid (four steps per beat). `intro_available`/`fill_available`
+report what `krypton_intro_fill()` can play for this selection; for the 5/4
+group both are set because its fill-in is its intro curve.
+
+`step_voices[s]` is the complete decoded grid: for step s, one bit per voice
+the step fires, `bit v = (1u << v)` with `v` a `KRYPTON_INSTR_*` value.
+Steps at or beyond `step_count` are zero, and a group/variation without a
+stored pattern reports `step_count == 0` with a zeroed grid instead of an
+error. The call returns 1 when `view` was filled and 0 when `ctx` or `view`
+is null (a null context also leaves `view` untouched). The snapshot is not
+atomic against a running sequencer; hosts wanting a stable view can read it
+while stopped or after `krypton_stop()`.

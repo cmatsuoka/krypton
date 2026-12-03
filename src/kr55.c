@@ -5,11 +5,11 @@
  * bounded buffer clear. The internal symbols use the kr55_ prefix; the
  * host-visible entry points use krypton_.
  *
- * The shared Ring1/Ring2/noise buses, all twelve voices, the six-group panel
- * mixer and the basic rhythm sequencer live in the context. krypton_process()
- * advances the step clock, sums the active voices into six group buses,
- * applies the panel and master gains, and writes the mono result to both
- * output channels.
+ * The shared Ring1/Ring2/noise buses, all twelve voices, the panel mixer and
+ * the basic rhythm sequencer live in the context. krypton_process() advances
+ * the step clock, scales every active voice by its per-instrument gain and
+ * pan coefficients into two channel sums, applies the master gain and writes
+ * the stereo result to the output.
  */
 
 #include <stdlib.h>
@@ -158,29 +158,30 @@ static unsigned int context_bus_need(const struct kr55_context_s *ctx,
     return need;
 }
 
-/* True when every panel gain is unity. The mixer then reduces to a plain sum
- * of the voices followed by a single Q31 saturation, so the fast block path can
- * accumulate into one mono row instead of six per-group rows. */
-static int mixer_is_unity(const struct kr55_mixer *mixer)
+/* True when every instrument sits at the centre pan position. The pan law
+ * then gives the two channels of every voice the same coefficient (the gain
+ * is folded into it), so a single mixed row covers both channels and the
+ * stereo path reduces to writing the same Q15 sample twice, bit-identically. */
+static int mixer_centred(const struct kr55_mixer *mixer)
 {
-    unsigned int group;
+    unsigned int instr;
 
-    if (mixer->master_q16 != KR55_Q16_ONE) {
-        return 0;
-    }
-    for (group = 0u; group < (unsigned int)KRYPTON_VOLUME_GROUP_COUNT; group++) {
-        if (mixer->group_q16[group] != KR55_Q16_ONE) {
+    for (instr = 0u; instr < (unsigned int)KRYPTON_INSTR_COUNT; instr++) {
+        if (mixer->instr_pan_q16[instr] != KR55_Q16_ONE / 2) {
             return 0;
         }
     }
     return 1;
 }
 
-/* Render one block with the unity-gain fast path: sum the voices into a single
- * row and saturate once. This is bit-identical to the group mixer at unity. */
-static void render_block_unity(struct kr55_context_s *ctx,
-                               const struct kr55_bus_frame *bus,
-                               int16_t *stereo_out, size_t frames)
+/* Render one block with every pan centred: each voice sample is scaled once
+ * by its folded gain and pan coefficient, the row is summed per channel and
+ * the same master-scaled Q15 sample goes to both channels. This is the cheap
+ * path a fresh context takes, and it is bit-identical to the stereo path at
+ * the centre position. */
+static void render_block_centred(struct kr55_context_s *ctx,
+                                 const struct kr55_bus_frame *bus,
+                                 int16_t *stereo_out, size_t frames)
 {
     int64_t mix[KR55_BLOCK_FRAMES];
     size_t i;
@@ -190,61 +191,72 @@ static void render_block_unity(struct kr55_context_s *ctx,
 
     for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
         struct kr55_voice *voice = &ctx->voices[v];
+        int64_t coef = ctx->mixer.coef_left_q25[v];
 
         if (voice->active == 0) {
             continue;
         }
         for (i = 0u; i < frames; i++) {
+            int64_t sample;
+
             if (voice->active == 0) {
                 break;
             }
-            mix[i] += (int64_t)kr55_voice_process(voice, &bus[i]);
+            sample = (int64_t)kr55_voice_process(voice, &bus[i]);
+            if (sample != 0) {
+                mix[i] += (sample * coef) >> 25;
+            }
         }
     }
 
     for (i = 0u; i < frames; i++) {
-        int16_t sample = (int16_t)kr55_q31_to_q15(kr55_sat_i64_to_i32(mix[i]));
+        int16_t sample = kr55_mixer_to_q15(&ctx->mixer, mix[i]);
 
         stereo_out[i * 2u] = sample;
         stereo_out[i * 2u + 1u] = sample;
     }
 }
 
-/* Render one block through the six panel groups. Needed whenever a group or the
- * master gain is not unity. */
-static void render_block_groups(struct kr55_context_s *ctx,
+/* Render one block through the per-instrument gains and pans: every active
+ * voice sample is scaled by its two channel coefficients and summed per
+ * channel, and the master gain applies to each channel sum. */
+static void render_block_stereo(struct kr55_context_s *ctx,
                                 const struct kr55_bus_frame *bus,
                                 int16_t *stereo_out, size_t frames)
 {
-    int64_t group_sum[KR55_BLOCK_FRAMES][KRYPTON_VOLUME_GROUP_COUNT];
+    int64_t left[KR55_BLOCK_FRAMES];
+    int64_t right[KR55_BLOCK_FRAMES];
     size_t i;
     unsigned int v;
 
-    memset(group_sum, 0, frames * sizeof(group_sum[0]));
+    memset(left, 0, frames * sizeof(left[0]));
+    memset(right, 0, frames * sizeof(right[0]));
 
     for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
         struct kr55_voice *voice = &ctx->voices[v];
-        unsigned int group;
+        int64_t coef_left = ctx->mixer.coef_left_q25[v];
+        int64_t coef_right = ctx->mixer.coef_right_q25[v];
 
         if (voice->active == 0) {
             continue;
         }
-        group = voice->group;
         for (i = 0u; i < frames; i++) {
+            int64_t sample;
+
             if (voice->active == 0) {
                 break;
             }
-            group_sum[i][group] +=
-                (int64_t)kr55_voice_process(voice, &bus[i]);
+            sample = (int64_t)kr55_voice_process(voice, &bus[i]);
+            if (sample != 0) {
+                left[i] += (sample * coef_left) >> 25;
+                right[i] += (sample * coef_right) >> 25;
+            }
         }
     }
 
     for (i = 0u; i < frames; i++) {
-        int32_t mono = kr55_mixer_process(&ctx->mixer, group_sum[i]);
-        int16_t sample = (int16_t)kr55_q31_to_q15(mono);
-
-        stereo_out[i * 2u] = sample;
-        stereo_out[i * 2u + 1u] = sample;
+        stereo_out[i * 2u] = kr55_mixer_to_q15(&ctx->mixer, left[i]);
+        stereo_out[i * 2u + 1u] = kr55_mixer_to_q15(&ctx->mixer, right[i]);
     }
 }
 
@@ -262,10 +274,10 @@ static void render_block(struct kr55_context_s *ctx, unsigned int bus_need,
         kr55_buses_process_mask(&ctx->buses, &bus[i], bus_need);
     }
 
-    if (mixer_is_unity(&ctx->mixer)) {
-        render_block_unity(ctx, bus, stereo_out, frames);
+    if (mixer_centred(&ctx->mixer)) {
+        render_block_centred(ctx, bus, stereo_out, frames);
     } else {
-        render_block_groups(ctx, bus, stereo_out, frames);
+        render_block_stereo(ctx, bus, stereo_out, frames);
     }
 }
 
@@ -299,10 +311,10 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
         return;
     }
 
-    /* The engine is mono: the voices sum into six group buses, the panel
-     * gains scale each group, and the same master-scaled sample is written to
-     * both channels. Runs are cut at sequencer step events, because a step can
-     * start voices and change the bus mask. */
+    /* Every voice scales into the two channel sums by its folded gain and
+     * pan coefficients, and the master gain applies to each channel. Runs are
+     * cut at sequencer step events, because a step can start voices and
+     * change the bus mask. */
     i = 0u;
     while (i < frames) {
         size_t remain = frames - i;
@@ -540,6 +552,41 @@ void krypton_set_group_volume(krypton_context handle, krypton_volume_group group
         return;
     }
     kr55_mixer_set_group(&ctx->mixer, group, volume_q16);
+}
+
+void krypton_set_group_pan(krypton_context handle, krypton_volume_group group,
+                           int32_t pan_q16)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_mixer_set_group_pan(&ctx->mixer, group, pan_q16);
+}
+
+void krypton_set_instr_gain(krypton_context handle, krypton_instr instr,
+                            int32_t gain_q16)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    kr55_mixer_set_instr_gain(&ctx->mixer, instr, gain_q16);
+}
+
+void krypton_set_instr_pan(krypton_context handle, krypton_instr instr,
+                           int32_t pan_q16)
+{
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+
+    if (ctx == 0) {
+        return;
+    }
+    /* The coefficients refresh inside the mixer, so a voice that is already
+     * sounding pans at once. */
+    kr55_mixer_set_instr_pan(&ctx->mixer, instr, pan_q16);
 }
 
 /* Quarter-note beats in one measure of the effective pattern. The length is

@@ -513,27 +513,55 @@ int32_t kr55_engine_open_hat_process(struct kr55_voice *voice,
 void kr55_voice_cut_open_hat(struct kr55_voice *voice);
 
 /* Panel mixer state. The hardware exposes six group faders and one master
- * Volume control, not one fader per voice. All gains are Q16 linear
- * multipliers in 0..4; unity is the default. The per-voice synthesis trims
- * stay in struct kr55_voice and are not panel controls. */
+ * Volume control, not one fader per voice; the library stores one gain and
+ * one pan per instrument and the group faders write the instruments their
+ * group carries. Gains are Q16 linear multipliers in 0..4, unity by default;
+ * pans are Q16 positions in 0..65536, centre (half of that, 32768) by
+ * default. The per-voice synthesis trims stay in struct kr55_voice and are
+ * not panel controls.
+ *
+ * The gain and the pan of an instrument fold into two Q25 channel
+ * coefficients, refreshed whenever a gain or a pan changes, so the per-sample
+ * path scales each voice sample once per channel. */
 struct kr55_mixer {
     int32_t master_q16;
-    int32_t group_q16[KRYPTON_VOLUME_GROUP_COUNT];
+    int32_t instr_gain_q16[KRYPTON_INSTR_COUNT]; /* 0..4, 1.0 default */
+    int32_t instr_pan_q16[KRYPTON_INSTR_COUNT];  /* 0=left, centre, 65536=right */
+    int32_t coef_left_q25[KRYPTON_INSTR_COUNT];
+    int32_t coef_right_q25[KRYPTON_INSTR_COUNT];
 };
 
 void kr55_mixer_init(struct kr55_mixer *mixer);
 void kr55_mixer_set_master(struct kr55_mixer *mixer, int32_t volume_q16);
 void kr55_mixer_set_group(struct kr55_mixer *mixer, krypton_volume_group group,
                           int32_t volume_q16);
+void kr55_mixer_set_group_pan(struct kr55_mixer *mixer,
+                              krypton_volume_group group, int32_t pan_q16);
+void kr55_mixer_set_instr_gain(struct kr55_mixer *mixer, krypton_instr instr,
+                               int32_t gain_q16);
+void kr55_mixer_set_instr_pan(struct kr55_mixer *mixer, krypton_instr instr,
+                              int32_t pan_q16);
 
 /* The panel group that carries an instrument. */
 unsigned int kr55_mixer_group_for_instr(krypton_instr instr);
 
-/* Apply the six group gains and the master gain to the per-group sums and
- * return the mono Q31 output, saturated once at the end. The sums may be
- * wider than Q31 because several voices can share a group. */
-int32_t kr55_mixer_process(const struct kr55_mixer *mixer,
-                           const int64_t group_sum[KRYPTON_VOLUME_GROUP_COUNT]);
+/* The pan of one instrument, as the two channel coefficients at its gain.
+ *
+ * Linear pan law: pan 0 is hard left, 65536 is hard right and centre is half
+ * the signal into each channel. The coefficients carry the instrument's gain
+ * as well, so the per-sample path scales the sample once per channel instead
+ * of once for the gain and once more for the pan.
+ *
+ * The coefficients are Q25: the gain and the pan weights are both Q16, so
+ * their product needs more than 32 bits and Q25 is the most that leaves room
+ * for the 64-bit product with a voice sample. */
+void kr55_mixer_pan_coefficients(int32_t gain_q16, int32_t pan_q16,
+                                 int32_t *left_q25, int32_t *right_q25);
+
+/* Apply the master gain to one channel sum and convert Q31 -> Q15, rounded
+ * and saturated. This is the single saturation point of the mix. The sums may
+ * be wider than Q31 because several voices share a channel. */
+int16_t kr55_mixer_to_q15(const struct kr55_mixer *mixer, int64_t sum_q31);
 
 /* A rhythm pattern is stored the way the mask ROM stores it: one active-low
  * byte per step, in musical step order. Bits 0-5 are the dedicated voices;
