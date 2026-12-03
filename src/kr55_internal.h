@@ -291,6 +291,7 @@ struct kr55_buses {
     int32_t noise_y2;
     uint32_t ring1_p29_a[3];
     uint32_t ring1_p29_b[3];
+    int32_t ring1_prev[3];
     int32_t ring1_im_prev;
 };
 
@@ -525,18 +526,14 @@ int32_t kr55_mixer_process(const struct kr55_mixer *mixer,
  * covers 16, 20, 24 or 32 steps. */
 #define KR55_PATTERN_MAX_STEPS 32
 
-/* The pattern structs are a static lookup table, so packing them costs only an
- * unaligned pointer load at step rate and saves seven bytes per entry. */
-#if defined(__GNUC__) || defined(__clang__)
-#define KR55_PACKED __attribute__((packed))
-#else
-#define KR55_PACKED
-#endif
-
+/* The pattern entries stay naturally aligned: packing the struct would put the
+ * rom pointer at a non-pointer offset and force an unaligned load, which faults
+ * or splits on strict-alignment targets. The couple of padding bytes per entry
+ * are not worth that portability hazard. */
 struct kr55_pattern {
     uint8_t steps;
     const uint8_t *rom;
-} KR55_PACKED;
+};
 
 /* The pattern table is sparse until more rhythms are transcribed. A group or
  * variation without a pattern returns NULL. Intro and fill-in patterns are one

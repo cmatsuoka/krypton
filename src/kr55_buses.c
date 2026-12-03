@@ -169,10 +169,8 @@ static int32_t pulse_square(uint32_t phase, uint32_t inc, uint32_t duty)
 /* One subsample of the pair products. The oversampled phases live in a
  * 2^29-unit accumulator (a 2x finer grid), so the two 2x-domain samples of
  * one output period sit at p29 and p29 + inc, and each Q28 lookup is the
- * accumulator shifted right by one. At half == 0 the accumulator holds the
- * output-domain phase and the full edge width, so the first subsample is
- * also the pair product the weighting uses. The cross-pair products
- * computed here can be filtered before they alias. */
+ * accumulator shifted right by one. The cross-pair products computed here
+ * can be filtered before they alias. */
 static void ring1_pair2(struct kr55_buses *buses, uint32_t half, int32_t p[3])
 {
     unsigned int k;
@@ -214,24 +212,27 @@ static int32_t ring1_sample(struct kr55_buses *buses, int32_t white)
     int32_t fil1;
     unsigned int k;
 
-    /* The first 2x subsample doubles as the pair sum's input: at half == 0
-     * the phases and the edge width are output-domain, so its p[] feeds the
-     * weighted sum directly and the second pair-product evaluation per
-     * sample is saved. */
-    ring1_pair2(buses, 0u, p);
-    ring1_pair2(buses, 1u, p2);
+    /* Advance the oversampled accumulators to this output sample's phases,
+     * then take the two 2x subsamples. The pair products of the first
+     * subsample are also next sample's weighted-sum input, so they are cached
+     * in ring1_prev instead of being re-evaluated for the sum. This keeps the
+     * output-domain weighted sum one sample behind the cross products exactly
+     * as the pre-advance core evaluation did, while still evaluating each
+     * subsample once. */
     for (k = 0u; k < 3u; k++) {
-        /* Advance the oversampled accumulators by one output period. */
         buses->ring1_p29_a[k] = (buses->ring1_p29_a[k]
                                  + 2u * buses->ring1_a[k].inc) & 0x1FFFFFFFu;
         buses->ring1_p29_b[k] = (buses->ring1_p29_b[k]
                                  + 2u * buses->ring1_b[k].inc) & 0x1FFFFFFFu;
     }
+    ring1_pair2(buses, 0u, p);
+    ring1_pair2(buses, 1u, p2);
 
-    /* Weighted pair sum. */
+    /* Weighted pair sum, from the pair products cached last sample. */
     sum = 0;
     for (k = 0u; k < 3u; k++) {
-        sum += kr55_mul_q30_q31(ring1_w_q30[k], p[k]);
+        sum += kr55_mul_q30_q31(ring1_w_q30[k], buses->ring1_prev[k]);
+        buses->ring1_prev[k] = p[k];
     }
 
     /* Cross-pair intermodulation, computed at twice the sample rate so the
@@ -324,6 +325,11 @@ void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate)
         buses->ring1_p29_b[i] = (uint32_t)(0x2468ACFu * (i + 1u)) * 2u
             & 0x1FFFFFFFu;
     }
+
+    /* Seed the cached pair products with the initial output-domain phases so
+     * the first ring1_sample's weighted sum sees the sample it would have
+     * computed before advancing. */
+    ring1_pair2(buses, 0u, buses->ring1_prev);
 
     for (i = 0u; i < 2u; i++) {
         kr55_osc_set_freq(&buses->ring2_osc[i].osc, ring2_hz[i], sample_rate);

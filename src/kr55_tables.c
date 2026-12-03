@@ -823,7 +823,7 @@ static const uint8_t kr55_disco123_fill_rom[16] = {
 
 
 
-/* Pattern IDs, one per entry in the packed pattern table. */
+/* Pattern IDs, one per entry in the pattern table. */
 enum kr55_pattern_id {
     kr55_pattern_waltz = 0,
     kr55_pattern_jazz_waltz = 1,
