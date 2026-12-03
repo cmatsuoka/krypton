@@ -361,8 +361,63 @@ void krypton_trigger(krypton_context handle, krypton_instr instr,
                      uint8_t velocity)
 {
     /* The KR-55 has no velocity control: the voice keys off the leading edge
-     * and the argument is accepted for API symmetry only. */
+     * and the argument is accepted for API symmetry only. Velocity 0 stays
+     * reserved for the gated voices if any are added later. */
     (void)velocity;
+
+    kr55_trigger((struct kr55_context_s *)handle, instr);
+}
+
+/* The fixed MIDI note map, pinned in docs/api.md. The KR-55 predates MIDI, so
+ * this is a host-convenience choice following the General MIDI percussion
+ * assignment; a note the library cannot play falls out of the switch. */
+void krypton_trigger_note(krypton_context handle, uint8_t note,
+                          uint8_t velocity)
+{
+    krypton_instr instr;
+
+    (void)velocity;
+
+    switch (note) {
+    case KRYPTON_NOTE_BASS_DRUM:
+        instr = KRYPTON_INSTR_BASS_DRUM;
+        break;
+    case KRYPTON_NOTE_SNARE:
+        instr = KRYPTON_INSTR_SNARE;
+        break;
+    case KRYPTON_NOTE_CYMBAL:
+        instr = KRYPTON_INSTR_CYMBAL;
+        break;
+    case KRYPTON_NOTE_CLOSED_HAT:
+        instr = KRYPTON_INSTR_CLOSED_HAT;
+        break;
+    case KRYPTON_NOTE_OPEN_HAT:
+        instr = KRYPTON_INSTR_OPEN_HAT;
+        break;
+    case KRYPTON_NOTE_LOW_CONGA:
+        instr = KRYPTON_INSTR_LOW_CONGA;
+        break;
+    case KRYPTON_NOTE_HIGH_CONGA:
+        instr = KRYPTON_INSTR_HIGH_CONGA;
+        break;
+    case KRYPTON_NOTE_BASS_TOM:
+        instr = KRYPTON_INSTR_BASS_TOM;
+        break;
+    case KRYPTON_NOTE_TOM_TOM:
+        instr = KRYPTON_INSTR_TOM_TOM;
+        break;
+    case KRYPTON_NOTE_RIMSHOT:
+        instr = KRYPTON_INSTR_RIMSHOT;
+        break;
+    case KRYPTON_NOTE_CLAVES:
+        instr = KRYPTON_INSTR_CLAVES;
+        break;
+    case KRYPTON_NOTE_COWBELL:
+        instr = KRYPTON_INSTR_COWBELL;
+        break;
+    default:
+        return;
+    }
 
     kr55_trigger((struct kr55_context_s *)handle, instr);
 }
@@ -485,4 +540,60 @@ void krypton_set_group_volume(krypton_context handle, krypton_volume_group group
         return;
     }
     kr55_mixer_set_group(&ctx->mixer, group, volume_q16);
+}
+
+/* Quarter-note beats in one measure of the effective pattern. The length is
+ * the meter-trimmed play length held by the sequencer: 32 steps are two 4/4
+ * bars, 24 steps are two 3/4 bars and 20 steps are one 5/4 bar. Anything else
+ * is a one-measure pattern of steps / 4 beats. */
+static unsigned int view_beats_per_measure(uint8_t steps)
+{
+    if (steps == 32u) {
+        return 4u;
+    }
+    if (steps == 24u) {
+        return 3u;
+    }
+    if (steps == 20u) {
+        return 5u;
+    }
+    return (unsigned int)steps / 4u;
+}
+
+int krypton_get_pattern_view(const krypton_context handle,
+                             struct krypton_pattern_view *view)
+{
+    const struct kr55_context_s *ctx =
+        (const struct kr55_context_s *)handle;
+    const struct kr55_pattern *pattern;
+    unsigned int step;
+    uint8_t group;
+
+    if ((ctx == 0) || (view == 0)) {
+        return 0;
+    }
+
+    group = ctx->sequencer.group;
+    pattern = ctx->sequencer.pattern;
+
+    view->group = (krypton_rhythm_group)group;
+    view->variation = (krypton_variation)ctx->sequencer.variation;
+    view->step_count = ctx->sequencer.steps;
+    view->beats_per_measure = view_beats_per_measure(ctx->sequencer.steps);
+
+    /* Availability mirrors what the Intro/Fill-in button can play for this
+     * selection, including the 5/4 group whose fill-in is its intro curve. */
+    view->intro_available = (ctx->sequencer.intro != 0) ? 1u : 0u;
+    view->fill_available = (ctx->sequencer.fill != 0) ? 1u : 0u;
+
+    for (step = 0u; step < (unsigned int)KRYPTON_PATTERN_MAX_STEPS; step++) {
+        if ((pattern != 0) && (step < (unsigned int)view->step_count)) {
+            view->step_voices[step] =
+                kr55_pattern_step_voices(group, pattern->rom[step]);
+        } else {
+            view->step_voices[step] = 0u;
+        }
+    }
+
+    return 1;
 }

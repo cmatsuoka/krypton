@@ -4,6 +4,7 @@
 #   all     build libkrypton.a
 #   test    build the krypton_test harness
 #   check   build and run the unit checks
+#   example build the example host
 #   clean   remove the build products
 #
 # The archive is libkrypton.a (-lkrypton) and the public API prefix is
@@ -53,12 +54,15 @@ $(HOT_OBJS): EXTRA_OPT := $(HOT_OPT)
 
 LIB  := libkrypton.a
 TEST := krypton_test
+EXAMPLE := play_rhythm
 
-.PHONY: all test check clean
+.PHONY: all test example check clean
 
 all: $(LIB)
 
 test: $(TEST)
+
+example: $(EXAMPLE)
 
 $(LIB): $(LIB_OBJS)
 	$(AR) rcs $@ $^
@@ -66,6 +70,13 @@ $(LIB): $(LIB_OBJS)
 
 $(TEST): $(TEST_OBJS) $(LIB)
 	$(CC) $(TEST_CFLAGS) -o $@ $(TEST_OBJS) -L. -lkrypton -lm
+
+# The example host includes only include/krypton.h, which proves the public
+# header is self-contained. The archive must be built first.
+$(EXAMPLE): examples/play_rhythm.c $(LIB)
+	@mkdir -p $(BUILD)
+	$(CC) $(CSTD) $(WARN) $(OPT) $(NO_UNWIND) $(FLOAT_WARN) -Iinclude \
+		-o $@ examples/play_rhythm.c -L. -lkrypton -lm
 
 $(BUILD)/src/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -75,7 +86,7 @@ $(BUILD)/test/%.o: test/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(TEST_CFLAGS) -c -o $@ $<
 
-check: $(TEST)
+check: $(TEST) $(EXAMPLE)
 	@mkdir -p $(BUILD)
 	./$(TEST) --init
 	./$(TEST) --sine
@@ -95,8 +106,10 @@ check: $(TEST)
 	./$(TEST) --intro-fill $(BUILD)/rumba-intro-fill.wav
 	./$(TEST) --panel
 	./$(TEST) --rhythms
+	./$(TEST) --api
+	./$(EXAMPLE) 4 b 120 2 $(BUILD)/play_rhythm.wav
 
 clean:
-	rm -rf $(BUILD) $(LIB) $(TEST)
+	rm -rf $(BUILD) $(LIB) $(TEST) $(EXAMPLE)
 
 -include $(LIB_OBJS:.o=.d) $(TEST_OBJS:.o=.d)

@@ -21,6 +21,9 @@
  *   --intro-fill [path] render intro, normal Rumba and a fill-in
  *   --panel             verify the panel priority, beat and swing rules
  *   --rhythms           check every main rhythm and intro/fill-in table
+ *   --api               exercise every public entry point, the MIDI note
+ *                       map, range clamping, reset-to-default and the
+ *                       pattern view
  *
  * Exit status is 0 when every check passed, 1 otherwise.
  */
@@ -3056,6 +3059,464 @@ static int command_intro_fill(const char *path)
     return failures == 0 ? 0 : 1;
 }
 
+/* One expected pattern row of the pattern-view check. */
+struct api_expected_row {
+    krypton_instr instr;
+    const char *grid;
+};
+
+/* True when the view matches the expected grid exactly: the documented rows
+ * fire where the chart shows a hit, and no other voice fires anywhere. */
+static int view_grid_matches(const struct krypton_pattern_view *view,
+                             const struct api_expected_row *rows,
+                             unsigned int row_count, unsigned int step_count)
+{
+    unsigned int step;
+    unsigned int row;
+
+    if (view->step_count != step_count) {
+        return 0;
+    }
+    for (step = 0u; step < step_count; step++) {
+        unsigned int mask = 0u;
+
+        for (row = 0u; row < row_count; row++) {
+            if (rows[row].grid[step] == 'O') {
+                mask |= 1u << (unsigned int)rows[row].instr;
+            }
+        }
+        if (view->step_voices[step] != mask) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Exercise the whole public surface: context life cycle, null robustness,
+ * the MIDI note map, range clamping, the transport and selection entry
+ * points, reset-to-default and the pattern view. */
+static int command_api(void)
+{
+    static const struct {
+        uint8_t note;
+        krypton_instr instr;
+        const char *name;
+    } note_map[] = {
+        { KRYPTON_NOTE_BASS_DRUM, KRYPTON_INSTR_BASS_DRUM, "bass drum" },
+        { KRYPTON_NOTE_SNARE, KRYPTON_INSTR_SNARE, "snare" },
+        { KRYPTON_NOTE_CYMBAL, KRYPTON_INSTR_CYMBAL, "cymbal" },
+        { KRYPTON_NOTE_CLOSED_HAT, KRYPTON_INSTR_CLOSED_HAT, "closed hat" },
+        { KRYPTON_NOTE_OPEN_HAT, KRYPTON_INSTR_OPEN_HAT, "open hat" },
+        { KRYPTON_NOTE_LOW_CONGA, KRYPTON_INSTR_LOW_CONGA, "low conga" },
+        { KRYPTON_NOTE_HIGH_CONGA, KRYPTON_INSTR_HIGH_CONGA, "high conga" },
+        { KRYPTON_NOTE_BASS_TOM, KRYPTON_INSTR_BASS_TOM, "bass tom" },
+        { KRYPTON_NOTE_TOM_TOM, KRYPTON_INSTR_TOM_TOM, "tom tom" },
+        { KRYPTON_NOTE_RIMSHOT, KRYPTON_INSTR_RIMSHOT, "rimshot" },
+        { KRYPTON_NOTE_CLAVES, KRYPTON_INSTR_CLAVES, "claves" },
+        { KRYPTON_NOTE_COWBELL, KRYPTON_INSTR_COWBELL, "cowbell" }
+    };
+    static const struct api_expected_row waltz_rows[] = {
+        { KRYPTON_INSTR_BASS_DRUM, "O---------------O-------" },
+        { KRYPTON_INSTR_SNARE, "----O-------O-------O---" },
+        { KRYPTON_INSTR_CYMBAL, "O---O-------O---O---O---" }
+    };
+    static const struct api_expected_row rumba_rows[] = {
+        { KRYPTON_INSTR_BASS_DRUM, "O-------O---O---O-------O---O---" },
+        { KRYPTON_INSTR_CLOSED_HAT, "O-OOO-O-O-O-O-O-O-OOO-O-O-O-O-O-" },
+        { KRYPTON_INSTR_LOW_CONGA, "------------O-O-------------O-O-" },
+        { KRYPTON_INSTR_HIGH_CONGA, "O-----O-O-------O-----O-O-----O-" },
+        { KRYPTON_INSTR_CLAVES, "O-----O-----O-------O---O-------" }
+    };
+    static const uint8_t unmapped_notes[] = { 0u, 40u, 47u, 60u, 100u, 127u };
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const size_t frames = (size_t)(fs / 4u);
+    size_t bytes = frames * 2u * sizeof(int16_t);
+    struct krypton_pattern_view view;
+    struct kr55_context_s *internal;
+    int16_t *buf = (int16_t *)malloc(bytes);
+    int16_t *buf2 = (int16_t *)malloc(bytes);
+    krypton_context ctx;
+    krypton_context ctx2;
+    size_t i;
+    unsigned int v;
+    int before = failures;
+
+    /* Version and count constants. */
+    if ((KRYPTON_VERSION_NUMBER != 0x000100u) ||
+        (KRYPTON_INSTR_COUNT != 12) || (KRYPTON_VOLUME_GROUP_COUNT != 6) ||
+        (KRYPTON_RHYTHM_GROUP_COUNT != 16) || (KRYPTON_VARIATION_COUNT != 3) ||
+        (KRYPTON_SWING_MODE_COUNT != 2) || (KRYPTON_PATTERN_MAX_STEPS != 32) ||
+        (KRYPTON_DEFAULT_SAMPLE_RATE != 44100u)) {
+        fail("the public header constants drifted");
+    } else {
+        ok("the public header constants are as documented");
+    }
+
+    /* The pinned MIDI map: the note macros hold the documented numbers. */
+    if ((KRYPTON_NOTE_BASS_DRUM != 36u) || (KRYPTON_NOTE_SNARE != 38u) ||
+        (KRYPTON_NOTE_CYMBAL != 49u) || (KRYPTON_NOTE_CLOSED_HAT != 42u) ||
+        (KRYPTON_NOTE_OPEN_HAT != 46u) || (KRYPTON_NOTE_HIGH_CONGA != 63u) ||
+        (KRYPTON_NOTE_LOW_CONGA != 64u) || (KRYPTON_NOTE_BASS_TOM != 41u) ||
+        (KRYPTON_NOTE_TOM_TOM != 45u) || (KRYPTON_NOTE_RIMSHOT != 37u) ||
+        (KRYPTON_NOTE_CLAVES != 75u) || (KRYPTON_NOTE_COWBELL != 56u)) {
+        fail("the KRYPTON_NOTE_* macros drifted from the pinned MIDI map");
+    } else {
+        ok("the KRYPTON_NOTE_* macros match the pinned MIDI map");
+    }
+
+    /* Life cycle: the default rate, an explicit rate, and a null release. */
+    ctx = krypton_create_context(0u);
+    ctx2 = krypton_create_context(48000u);
+    internal = (struct kr55_context_s *)ctx;
+    if ((ctx == 0) || (ctx2 == 0) || (buf == 0) || (buf2 == 0)) {
+        fail("out of memory in the api check");
+        free(buf);
+        free(buf2);
+        krypton_destroy_context(ctx);
+        krypton_destroy_context(ctx2);
+        return 1;
+    }
+    if ((internal->sample_rate != KRYPTON_DEFAULT_SAMPLE_RATE) ||
+        (((struct kr55_context_s *)ctx2)->sample_rate != 48000u)) {
+        fail("krypton_create_context() did not apply the sample rates");
+    } else {
+        ok("krypton_create_context() applies the default and explicit rates");
+    }
+    krypton_destroy_context(0);
+
+    /* Every entry point tolerates a null context. The render call clears the
+     * caller's buffer to silence with a sentinel in place. */
+    memset(buf, 0x5A, bytes);
+    krypton_process(0, buf, frames);
+    krypton_process(ctx, 0, frames);
+    krypton_set_sample_rate(0, 48000u);
+    krypton_reset(0);
+    krypton_trigger(0, KRYPTON_INSTR_BASS_DRUM, 127u);
+    krypton_trigger_note(0, KRYPTON_NOTE_BASS_DRUM, 127u);
+    krypton_select_rhythm(0, KRYPTON_GROUP_1_WALTZ, KRYPTON_VARIATION_A);
+    krypton_select_rhythms(0, 0xFFFFu, KRYPTON_VARIATION_A);
+    krypton_set_variation(0, KRYPTON_VARIATION_B);
+    krypton_start(0);
+    krypton_stop(0);
+    krypton_intro_fill(0);
+    krypton_set_tempo(0, 120u, 0u);
+    krypton_set_swing(0, 65536);
+    krypton_set_swing_mode(0, KRYPTON_SWING_ALL_RHYTHMS);
+    krypton_set_master_volume(0, 65536);
+    krypton_set_group_volume(0, KRYPTON_VOLUME_GROUP_BASS_DRUM, 65536);
+    if ((krypton_running(0) != 0) ||
+        (krypton_intro_fill_lamps(0) != 0u) ||
+        (krypton_get_pattern_view(0, &view) != 0)) {
+        fail("a null context was not rejected or reported");
+    } else {
+        ok("every entry point tolerates a null context");
+    }
+    if (!buffer_is_silent(buf, frames)) {
+        fail("krypton_process() on a null context did not clear the buffer");
+    } else {
+        ok("krypton_process() on a null context writes silence");
+    }
+    /* The pattern view reports rejections without touching the caller's
+     * struct, and a null view is rejected. */
+    memset(&view, 0, sizeof(view));
+    view.step_count = 7u;
+    if (krypton_get_pattern_view(0, &view) != 0) {
+        fail("krypton_get_pattern_view() accepted a null context");
+    } else if (view.step_count != 7u) {
+        fail("krypton_get_pattern_view() modified the view on rejection");
+    } else if (krypton_get_pattern_view(ctx, 0) != 0) {
+        fail("krypton_get_pattern_view() accepted a null view");
+    } else {
+        ok("krypton_get_pattern_view() rejects null arguments cleanly");
+    }
+
+    /* The power-on defaults: the Waltz group, variation A, and its lamps. */
+    if ((krypton_running(ctx) != 0) ||
+        (krypton_intro_fill_lamps(ctx) != KRYPTON_LAMP_INTRO) ||
+        (internal->sequencer.tempo_q16 != KR55_DEFAULT_TEMPO_Q16) ||
+        (internal->mixer.master_q16 != KR55_Q16_ONE) ||
+        (internal->sequencer.swing_q16 != 0u)) {
+        fail("a fresh context is not in the power-on default state");
+    } else {
+        ok("a fresh context starts stopped at the default state");
+    }
+    if ((krypton_get_pattern_view(ctx, &view) != 1) ||
+        (view.group != KRYPTON_GROUP_1_WALTZ) ||
+        (view.variation != KRYPTON_VARIATION_A) ||
+        (view.intro_available == 0u) || (view.fill_available == 0u) ||
+        !view_grid_matches(&view, waltz_rows,
+                           sizeof(waltz_rows) / sizeof(waltz_rows[0]), 24u) ||
+        (view.beats_per_measure != 3u)) {
+        fail("the power-on pattern view is not the 3/4 Waltz");
+    } else {
+        ok("the power-on pattern view is the Waltz group, variation A");
+    }
+
+    /* The MIDI map: each note triggers exactly its voice, and unmapped notes
+     * trigger nothing. */
+    for (i = 0u; i < sizeof(note_map) / sizeof(note_map[0]); i++) {
+        krypton_context note_ctx = krypton_create_context(fs);
+        struct kr55_context_s *note_internal =
+            (struct kr55_context_s *)note_ctx;
+        unsigned int v;
+        int only_mapped = 1;
+
+        krypton_trigger_note(note_ctx, note_map[i].note, 127u);
+        for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+            if (note_internal->voices[v].active !=
+                ((v == (unsigned int)note_map[i].instr) ? 1u : 0u)) {
+                only_mapped = 0;
+            }
+        }
+        if (only_mapped == 0) {
+            failf("MIDI note %u did not trigger only the %s",
+                  (unsigned int)note_map[i].note, note_map[i].name);
+        }
+        krypton_destroy_context(note_ctx);
+    }
+    if (failures == before) {
+        ok("each mapped MIDI note triggers exactly its voice");
+    }
+    for (i = 0u; i < sizeof(unmapped_notes) / sizeof(unmapped_notes[0]); i++) {
+        krypton_context note_ctx = krypton_create_context(fs);
+        struct kr55_context_s *note_internal =
+            (struct kr55_context_s *)note_ctx;
+        unsigned int v;
+        int silent = 1;
+
+        krypton_trigger_note(note_ctx, unmapped_notes[i], 127u);
+        for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+            if (note_internal->voices[v].active != 0u) {
+                silent = 0;
+            }
+        }
+        if (silent == 0) {
+            failf("MIDI note %u triggers a voice outside the map",
+                  (unsigned int)unmapped_notes[i]);
+        }
+        krypton_destroy_context(note_ctx);
+    }
+    if (failures == before) {
+        ok("unmapped MIDI notes trigger nothing");
+    }
+
+    /* The manual triggers: every voice keys off, out-of-range is ignored. */
+    for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+        krypton_trigger(ctx, (krypton_instr)v, 127u);
+        if (internal->voices[v].active == 0u) {
+            failf("krypton_trigger() did not key voice %u", v);
+        }
+    }
+    if (failures == before) {
+        ok("krypton_trigger() keys every voice");
+    }
+    krypton_reset(ctx);
+
+    /* Velocity is accepted and discarded: velocity 0 and 127 render the same. */
+    {
+        krypton_context a = krypton_create_context(fs);
+        krypton_context b = krypton_create_context(fs);
+
+        krypton_trigger(a, KRYPTON_INSTR_SNARE, 0u);
+        krypton_process(a, buf, frames);
+        krypton_trigger(b, KRYPTON_INSTR_SNARE, 127u);
+        krypton_process(b, buf2, frames);
+        if (memcmp(buf, buf2, bytes) != 0) {
+            fail("the velocity argument changed the render");
+        } else {
+            ok("the velocity argument is accepted and discarded");
+        }
+        krypton_destroy_context(a);
+        krypton_destroy_context(b);
+    }
+
+    /* Gain and timing clamping. */
+    krypton_set_master_volume(ctx, -100);
+    krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
+    krypton_process(ctx, buf, frames);
+    if (!buffer_is_silent(buf, frames)) {
+        fail("a negative master volume is not clamped to silence");
+    }
+    krypton_set_master_volume(ctx, 7 * 65536);
+    krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
+    krypton_process(ctx, buf, frames);
+    krypton_set_master_volume(ctx, 4 * 65536);
+    krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
+    krypton_process(ctx, buf2, frames);
+    if (memcmp(buf, buf2, bytes) != 0) {
+        fail("a master volume above 4.0 was not clamped");
+    }
+    krypton_set_master_volume(ctx, KR55_Q16_ONE);
+    if (failures == before) {
+        ok("the master volume clamps to 0..4");
+    }
+    krypton_set_group_volume(ctx, (krypton_volume_group)99, 0);
+    krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
+    krypton_process(ctx, buf, frames);
+    if (buffer_is_silent(buf, frames)) {
+        fail("an invalid volume group was not ignored");
+    } else {
+        ok("an invalid volume group is ignored");
+    }
+    krypton_set_tempo(ctx, 1u, 0u);
+    if (internal->sequencer.tempo_q16 != KR55_MIN_TEMPO_Q16) {
+        fail("the tempo was not clamped to the panel minimum");
+    }
+    krypton_set_tempo(ctx, 500u, 0u);
+    if (internal->sequencer.tempo_q16 != KR55_MAX_TEMPO_Q16) {
+        fail("the tempo was not clamped to the panel maximum");
+    }
+    krypton_set_swing(ctx, -5);
+    if (internal->sequencer.swing_q16 != 0u) {
+        fail("a negative swing was not clamped to zero");
+    }
+    krypton_set_swing(ctx, 100000);
+    if (internal->sequencer.swing_q16 != 65536u) {
+        fail("a swing above full was not clamped to the maximum");
+    }
+    krypton_set_swing_mode(ctx, (krypton_swing_mode)9);
+    if (internal->sequencer.swing_mode != (uint8_t)KRYPTON_SWING_ONLY) {
+        fail("an invalid swing mode was not ignored");
+    }
+    if (failures == before) {
+        ok("the tempo clamps to 38..380 BPM and the swing to 0..1");
+    }
+
+    /* Selection entry points ignore invalid arguments. */
+    krypton_select_rhythm(ctx, (krypton_rhythm_group)20,
+                          KRYPTON_VARIATION_A);
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_16_DISCO_1_2_3,
+                          (krypton_variation)7);
+    krypton_select_rhythms(ctx, 0u, KRYPTON_VARIATION_A);
+    if ((internal->sequencer.group != (uint8_t)KRYPTON_GROUP_1_WALTZ) ||
+        (internal->sequencer.variation != (uint8_t)KRYPTON_VARIATION_A)) {
+        fail("an invalid selection was not ignored");
+    } else {
+        ok("invalid selections are ignored");
+    }
+
+    /* The pattern view of the selected Rumba bank. */
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_B);
+    if ((krypton_get_pattern_view(ctx, &view) != 1) ||
+        (view.group != KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE) ||
+        (view.variation != KRYPTON_VARIATION_B) ||
+        (view.beats_per_measure != 4u) ||
+        !view_grid_matches(&view, rumba_rows,
+                           sizeof(rumba_rows) / sizeof(rumba_rows[0]), 32u)) {
+        fail("the pattern view does not match the Rumba chart");
+    } else {
+        ok("the pattern view matches the Rumba chart step-for-step");
+    }
+
+    /* The multi-button selection forces triple time, and the view follows. */
+    krypton_select_rhythms(ctx,
+                           (uint16_t)(button_bit(KRYPTON_GROUP_1_WALTZ) |
+                                      button_bit(
+                                          KRYPTON_GROUP_16_DISCO_1_2_3)),
+                           KRYPTON_VARIATION_A);
+    if ((krypton_get_pattern_view(ctx, &view) != 1) ||
+        (view.group != KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (view.step_count != 24u) || (view.beats_per_measure != 3u)) {
+        fail("the pattern view does not follow the forced triple meter");
+    } else {
+        ok("the pattern view follows the Waltz-forced triple meter");
+    }
+
+    /* The 5/4 group: five beats and the shared intro/fill-in curve. */
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_3_5_4, KRYPTON_VARIATION_A);
+    if ((krypton_get_pattern_view(ctx, &view) != 1) ||
+        (view.step_count != 20u) || (view.beats_per_measure != 5u) ||
+        (view.intro_available == 0u) || (view.fill_available == 0u)) {
+        fail("the pattern view does not describe the 5/4 group");
+    } else {
+        ok("the pattern view describes the 5/4 group and its lamps");
+    }
+
+    /* A bank without a stored pattern yields an empty view, not an error. */
+    krypton_reset(ctx);
+    krypton_set_variation(ctx, KRYPTON_VARIATION_C);
+    if (internal->sequencer.pattern == 0) {
+        if ((krypton_get_pattern_view(ctx, &view) != 1) ||
+            (view.step_count != 0u) || (view.beats_per_measure != 0u)) {
+            fail("a pattern-less selection did not yield an empty view");
+        } else {
+            ok("a pattern-less selection yields an empty view");
+        }
+    } else {
+        ok("the Waltz group stores a variation C pattern");
+    }
+
+    /* The transport and the variation switch keep the playhead. */
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_B);
+    if ((krypton_running(ctx) != 0) ||
+        (krypton_intro_fill_lamps(ctx) != KRYPTON_LAMP_INTRO)) {
+        fail("a stopped sequencer is not stopped or lacks the intro lamp");
+    }
+    krypton_start(ctx);
+    tick_steps(ctx, 3u);
+    krypton_start(ctx);
+    if ((krypton_running(ctx) == 0) || (internal->sequencer.step != 0u)) {
+        fail("restarting the sequencer did not reset to the first step");
+    } else {
+        ok("restarting the sequencer returns to the first step");
+    }
+    tick_steps(ctx, 3u);
+    krypton_set_variation(ctx, KRYPTON_VARIATION_C);
+    if ((internal->sequencer.variation != (uint8_t)KRYPTON_VARIATION_C) ||
+        (internal->sequencer.step != 3u) || (krypton_running(ctx) == 0)) {
+        fail("the variation switch restarted the playhead");
+    } else {
+        ok("the variation switch changes banks without restarting");
+    }
+    if (krypton_intro_fill_lamps(ctx) != KRYPTON_LAMP_FILL_IN) {
+        fail("a running main pattern does not show the fill-in lamp");
+    } else {
+        ok("a running main pattern shows the fill-in lamp");
+    }
+    krypton_stop(ctx);
+    if (krypton_running(ctx) != 0) {
+        fail("krypton_stop() left the sequencer running");
+    }
+
+    /* The intro/fill entry point starts the intro when stopped. */
+    krypton_intro_fill(ctx);
+    if ((krypton_running(ctx) == 0) ||
+        (internal->sequencer.mode != (uint8_t)KR55_MODE_INTRO)) {
+        fail("krypton_intro_fill() while stopped did not run the intro");
+    } else {
+        ok("krypton_intro_fill() while stopped runs the intro");
+    }
+    krypton_intro_fill(ctx);
+    krypton_process(ctx, buf, frames);
+    if (buffer_is_silent(buf, frames)) {
+        fail("the intro render is silent");
+    } else {
+        ok("the intro render sounds through the public process call");
+    }
+
+    /* Reset restores the power-on defaults. */
+    krypton_reset(ctx);
+    if ((krypton_running(ctx) != 0) ||
+        (internal->sequencer.tempo_q16 != KR55_DEFAULT_TEMPO_Q16) ||
+        (internal->sequencer.swing_q16 != 0u) ||
+        (internal->mixer.master_q16 != KR55_Q16_ONE) ||
+        (krypton_get_pattern_view(ctx, &view) != 1) ||
+        (view.group != KRYPTON_GROUP_1_WALTZ) ||
+        (view.variation != KRYPTON_VARIATION_A)) {
+        fail("krypton_reset() did not restore the power-on defaults");
+    } else {
+        ok("krypton_reset() restores the power-on defaults");
+    }
+
+    krypton_destroy_context(ctx);
+    krypton_destroy_context(ctx2);
+    free(buf);
+    free(buf2);
+    return failures == 0 ? 0 : 1;
+}
+
 static void usage(const char *program)
 {
     printf("usage: %s <command>\n\n", program);
@@ -3089,6 +3550,9 @@ static void usage(const char *program)
            "  --panel            verify the panel priority, beat and swing\n"
            "                     rules, the Ballad tempo and the tempo range\n"
            "  --rhythms          check every main rhythm and intro/fill-in table\n"
+           "  --api              exercise every public entry point, the MIDI\n"
+           "                     note map, range clamping, reset-to-default\n"
+           "                     and the pattern view\n"
            "  --help             this text\n");
 }
 
@@ -3179,6 +3643,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(command, "--rhythms") == 0) {
         return command_rhythms();
+    }
+    if (strcmp(command, "--api") == 0) {
+        return command_api();
     }
     if (strcmp(command, "--intro-fill") == 0) {
         if (argc > 2) {

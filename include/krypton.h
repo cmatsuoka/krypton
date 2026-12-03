@@ -58,6 +58,23 @@ typedef enum {
     KRYPTON_INSTR_COUNT = 12
 } krypton_instr;
 
+/* The fixed MIDI note map. The KR-55 has no MIDI, so the hardware sets no
+ * reference: this is a project choice, following the General MIDI percussion
+ * assignment so a common host mapping plays the right voices. The map is
+ * pinned in docs/api.md and consumed by krypton_trigger_note(). */
+#define KRYPTON_NOTE_BASS_DRUM 36
+#define KRYPTON_NOTE_RIMSHOT 37
+#define KRYPTON_NOTE_SNARE 38
+#define KRYPTON_NOTE_BASS_TOM 41
+#define KRYPTON_NOTE_CLOSED_HAT 42
+#define KRYPTON_NOTE_TOM_TOM 45
+#define KRYPTON_NOTE_OPEN_HAT 46
+#define KRYPTON_NOTE_CYMBAL 49
+#define KRYPTON_NOTE_COWBELL 56
+#define KRYPTON_NOTE_HIGH_CONGA 63
+#define KRYPTON_NOTE_LOW_CONGA 64
+#define KRYPTON_NOTE_CLAVES 75
+
 /* The six panel volume groups. The front panel has one fader per group, not
  * one per voice: the two hi-hats share the Hi-hat fader, the congas and toms
  * share the Tom-tom/conga fader, and the rimshot, claves and cowbell share the
@@ -136,9 +153,18 @@ void krypton_reset(krypton_context ctx);
 void krypton_process(krypton_context ctx, int16_t *stereo_out, size_t frames);
 
 /* Trigger one voice. The hardware has no velocity control and the KR-55's
- * voices key off the leading edge, so `velocity` is accepted and discarded.
- * An instrument outside the enumerated range is ignored. */
+ * voices key off the leading edge, so `velocity` is accepted and discarded:
+ * any non-zero velocity triggers the voice exactly like the leading edge of a
+ * pattern step. Velocity 0 is reserved for the gated voices if any are added
+ * later. A velocity of 0 currently triggers like any other value. An
+ * instrument outside the enumerated range is ignored. */
 void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity);
+
+/* Trigger one voice from a MIDI note number, using the fixed map above. The
+ * map is a project convenience, not a hardware feature; notes outside the map
+ * are ignored. `velocity` is accepted and discarded exactly as in
+ * krypton_trigger(). */
+void krypton_trigger_note(krypton_context ctx, uint8_t note, uint8_t velocity);
 
 /* Select the pattern the sequencer plays. The group is a front-panel button and
  * the variation is one of its A/B/C buttons. An invalid group or variation is
@@ -220,6 +246,45 @@ void krypton_set_swing_mode(krypton_context ctx, krypton_swing_mode mode);
 
 /* Non-zero while the sequencer clock is running. */
 int krypton_running(const krypton_context ctx);
+
+/* Length of the longest stored pattern, in sixteenth-note steps: the two-bar
+ * 4/4 patterns. A pattern view always leaves room for this many steps. */
+#define KRYPTON_PATTERN_MAX_STEPS 32
+
+/* A read-only view of the selected rhythm pattern, for host UIs. It is a
+ * snapshot: the sequencer may fire steps while it is read. */
+struct krypton_pattern_view {
+    krypton_rhythm_group group;    /* selected front-panel group */
+    krypton_variation variation;   /* selected A/B/C bank */
+
+    /* Length of the pattern in sixteenth-note steps, after the beat buttons
+     * have trimmed it: 32 (two 4/4 bars), 24 (3/4) or 20 (5/4). Zero when the
+     * selected group/variation has no stored pattern. */
+    unsigned int step_count;
+
+    /* Quarter-note beats in one measure: 3, 4 or 5. The step grid is always
+     * sixteenths (four steps per beat), so one measure is
+     * 4 * beats_per_measure steps. */
+    unsigned int beats_per_measure;
+
+    /* Pattern availability: non-zero when the group has a stored intro or
+     * fill-in figure, which krypton_intro_fill() can play. */
+    unsigned int intro_available;
+    unsigned int fill_available;
+
+    /* The complete grid: for each step, one bit per voice the step fires.
+     * Step s lives in step_voices[s], voice v's bit is
+     * (1u << (krypton_instr)v); the KRYPTON_INSTR_* values enumerate the
+     * bits. Steps at or beyond step_count are zero. */
+    uint32_t step_voices[KRYPTON_PATTERN_MAX_STEPS];
+};
+
+/* Fill `view` with the selected pattern's state. Returns 1 on success and 0
+ * when `ctx` or `view` is null; a null context leaves `view` untouched. A
+ * selected group/variation without a stored pattern yields step_count 0 and a
+ * zeroed grid rather than an error. */
+int krypton_get_pattern_view(const krypton_context ctx,
+                             struct krypton_pattern_view *view);
 
 /* Set the master volume, applied to the summed group mix. The argument is a
  * Q16 linear gain in the range 0..4 (0..262144); 1.0 is the default. Zero is
