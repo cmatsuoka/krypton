@@ -32,8 +32,9 @@
  *               low-passed body VCA, summed and high-passed.
  *   Closed hat: the band-passed Ring1 bus through a two-speed envelope, then
  *               an end gate that bounds the tail.
- *   Open hat:   the band-passed Ring1 bus through a single long envelope, held
- *               by the flip-flop and released by a later closed-hat hit.
+ *   Open hat:   the Ring1 bus through a 900 Hz high-pass and the 10 kHz
+ *               band-pass, then a single long envelope, held by the flip-flop
+ *               and released by a later closed-hat hit.
  *
  * All samples are Q31; envelope values and filter coefficients are Q30. All
  * products that cross formats go through 64-bit intermediates.
@@ -565,6 +566,7 @@ int32_t kr55_engine_closed_hat_process(struct kr55_voice *voice,
 
 void kr55_engine_open_hat_trigger(struct kr55_voice *voice)
 {
+    kr55_biquad_clear(&voice->metal_hp);
     kr55_biquad_clear(&voice->metal_tone);
     kr55_end_gate_reset(&voice->gate);
     voice->metal_hold_remaining = voice->metal_hold_samples;
@@ -578,7 +580,8 @@ int32_t kr55_engine_open_hat_process(struct kr55_voice *voice,
                                      const struct kr55_bus_frame *bus)
 {
     int32_t src = (bus != 0) ? bus->ring1 : 0;
-    int32_t tone = kr55_biquad_process(&voice->metal_tone, src);
+    int32_t highpassed = kr55_biquad_process(&voice->metal_hp, src);
+    int32_t tone = kr55_biquad_process(&voice->metal_tone, highpassed);
     int32_t level;
     int32_t gain;
     int32_t step;

@@ -179,8 +179,11 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
      * The VCA stays at full gain for a ~120 ms plateau (the reference's
      * amplitude-modulated sustain), then `metal_slow` decays the tail with a
      * ~60 ms time constant; the end gate starts its release near 250 ms,
-     * reproducing the measured accelerating fade. A later closed-hat trigger
-     * cuts the tail through `cut_gain_q30`. */
+     * reproducing the measured accelerating fade. A 900 Hz high-pass ahead of
+     * the 10 kHz band-pass removes the Ring1 difference products that would
+     * otherwise leave a sub-800 Hz haze through the long plateau; the capture
+     * has no such floor. A later closed-hat trigger cuts the tail through
+     * `cut_gain_q30`. */
     [KRYPTON_INSTR_OPEN_HAT] = {
         KR55_ENGINE_OPEN_HAT,
         0u, 0u, 0u,
@@ -191,7 +194,7 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         (int32_t)(((int64_t)114500 * KR55_Q30_ONE) / 1000000), 37500u,
         0, KR55_Q16_ONE,
         0, 0,
-        10000u, 181u, 0u, 0, 120000u
+        10000u, 181u, 900u, 0, 120000u
     },
     /* The low conga: a 194 -> 183 Hz body over a 60 ms pitch sweep with one
      * ~45 ms decay stage (the two stages share a rate and carry 90 % / 10 %
@@ -476,6 +479,8 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
         kr55_env2_set_attack(&voice->metal_slow, 0u, sample_rate);
         kr55_biquad_set_bandpass(&voice->metal_tone, config->metal_tone_hz,
                                  config->metal_tone_q88, sample_rate);
+        kr55_biquad_set_highpass(&voice->metal_hp, config->metal_hp_hz,
+                                 sample_rate);
         kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
                            config->gate_release_us, sample_rate);
         voice->metal_hold_samples =

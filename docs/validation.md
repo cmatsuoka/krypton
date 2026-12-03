@@ -245,7 +245,10 @@ channels. `krypton_test --hats` checks the closed/open interaction.
   Octave bands are 0.0/0.0/0.1/5.4/94.5 % against 0.0/0.0/0.1/4.7/95.2 %.
   T20/T40/end are 239/277/321 ms against 225/275/303 ms; the T20 is the
   same-method RMS value (a waveform-peak reference reads 184 ms). The
-  1/3-octave L1 is 0.297 and the envelope distance 1.19 dB.
+  1/3-octave L1 is 0.297 and the envelope distance 1.19 dB. The 900 Hz
+  high-pass holds the 300–500 Hz and 500–800 Hz bands within about 1 dB of
+  the capture; without it the Ring1 difference products leave several dB of
+  sub-800 Hz haze through the long plateau.
 - **High conga**: both sides are a single low partial that sweeps from about
   173 to 166 Hz, with essentially no energy above 800 Hz. The 1/3-octave L1 is
   0.009 and the 10 ms envelope distance 1.12 dB. The capture has a short
