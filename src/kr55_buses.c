@@ -110,23 +110,46 @@ static void kr55_buses_im_lp_init(struct kr55_buses *buses,
     buses->ring1_im_prev = 0;
 }
 
+/* High-precision reciprocal of a phase step: floor(2^63 / dt). PolyBLEP
+ * needs floor(t * 2^31 / dt) at every edge; the reciprocal replaces the
+ * per-edge division with a multiply and one correction step. */
+static uint64_t phase_recip(uint32_t dt)
+{
+    if (dt == 0u) {
+        return 0u;
+    }
+
+    return ((uint64_t)1u << 63) / dt;
+}
+
+/* Exact floor(t * 2^31 / dt) from the reciprocal. The truncated reciprocal
+ * can undercount, so a single scaled-remainder compare restores the exact
+ * quotient. */
+static inline int64_t phase_quotient(uint32_t t, uint32_t dt, uint64_t rcp)
+{
+    int64_t q = (int64_t)(((uint64_t)t * rcp) >> 32);
+    int64_t rem = ((int64_t)t << 31) - q * (int64_t)dt;
+
+    return q + (rem >= (int64_t)dt);
+}
+
 /* One band-limited pulse for Ring2's square oscillators (PolyBLEP). */
-static int32_t polyblep(uint32_t t, uint32_t dt)
+static inline int32_t polyblep(uint32_t t, uint32_t dt, uint64_t rcp)
 {
     if (dt == 0u) {
         return 0;
     }
 
     if (t < dt) {
-        int64_t u = ((int64_t)t << 31) / (int64_t)dt;   /* 0 .. 2^31 */
+        int64_t u = phase_quotient(t, dt, rcp);         /* 0 .. 2^31 */
         int64_t u2 = (u * u) >> 31;
 
         return (int32_t)(2 * u - u2 - Q31_ONE_I64);
     }
 
     if (t > PHASE_FULL - dt) {
-        int64_t d = (int64_t)(PHASE_FULL - t);
-        int64_t u = -((d << 31) / (int64_t)dt);         /* -2^31 .. 0 */
+        uint32_t d = PHASE_FULL - t;
+        int64_t u = -phase_quotient(d, dt, rcp);        /* -2^31 .. 0 */
         int64_t u2 = (u * u) >> 31;
 
         return (int32_t)(u2 + 2 * u + Q31_ONE_I64);
@@ -142,9 +165,9 @@ static int32_t pulse_next(struct kr55_pulse *pulse)
     uint32_t fall;
     int64_t value = (phase < pulse->duty) ? Q31_ONE_I64 : -Q31_ONE_I64;
 
-    value += polyblep(phase, inc);
+    value += polyblep(phase, inc, pulse->inc_rcp);
     fall = (phase + (PHASE_FULL - pulse->duty)) & KR55_PHASE_MASK;
-    value -= polyblep(fall, inc);
+    value -= polyblep(fall, inc, pulse->inc_rcp);
 
     pulse->osc.phase = (phase + inc) & KR55_PHASE_MASK;
 
@@ -154,14 +177,15 @@ static int32_t pulse_next(struct kr55_pulse *pulse)
 /* Stateless PolyBLEP pulse at a Q28 phase, used by the Ring1 comparator
  * pairs. `inc` is the phase step of the domain the sample is taken in, so the
  * edge correction is the right width at both the output and 2x rates. */
-static int32_t pulse_square(uint32_t phase, uint32_t inc, uint32_t duty)
+static int32_t pulse_square(uint32_t phase, uint32_t inc, uint64_t inc_rcp,
+                            uint32_t duty)
 {
     uint32_t fall;
     int64_t value = (phase < duty) ? Q31_ONE_I64 : -Q31_ONE_I64;
 
-    value += polyblep(phase, inc);
+    value += polyblep(phase, inc, inc_rcp);
     fall = (phase + (PHASE_FULL - duty)) & KR55_PHASE_MASK;
-    value -= polyblep(fall, inc);
+    value -= polyblep(fall, inc, inc_rcp);
 
     return kr55_sat_i64_to_i32(value);
 }
@@ -184,8 +208,12 @@ static void ring1_pair2(struct kr55_buses *buses, uint32_t half, int32_t p[3])
                                    : ((buses->ring1_a[k].inc + 1u) >> 1);
         uint32_t db = (half == 0u) ? buses->ring1_b[k].inc
                                    : ((buses->ring1_b[k].inc + 1u) >> 1);
-        int32_t sa = pulse_square(pa, da, RING1_DUTY);
-        int32_t sb = pulse_square(pb, db, RING1_DUTY);
+        uint64_t ra = (half == 0u) ? buses->ring1_a_rcp[k]
+                                   : buses->ring1_a_rcp_half[k];
+        uint64_t rb = (half == 0u) ? buses->ring1_b_rcp[k]
+                                   : buses->ring1_b_rcp_half[k];
+        int32_t sa = pulse_square(pa, da, ra, RING1_DUTY);
+        int32_t sb = pulse_square(pb, db, rb, RING1_DUTY);
 
         p[k] = kr55_mul_q31_sat(sa, sb);
     }
@@ -318,8 +346,17 @@ void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate)
     unsigned int i;
 
     for (i = 0u; i < 3u; i++) {
+        uint32_t inc_a_half;
+        uint32_t inc_b_half;
+
         kr55_osc_set_freq(&buses->ring1_a[i], ring1_a_hz[i], sample_rate);
         kr55_osc_set_freq(&buses->ring1_b[i], ring1_b_hz[i], sample_rate);
+        inc_a_half = (buses->ring1_a[i].inc + 1u) >> 1;
+        inc_b_half = (buses->ring1_b[i].inc + 1u) >> 1;
+        buses->ring1_a_rcp[i] = phase_recip(buses->ring1_a[i].inc);
+        buses->ring1_a_rcp_half[i] = phase_recip(inc_a_half);
+        buses->ring1_b_rcp[i] = phase_recip(buses->ring1_b[i].inc);
+        buses->ring1_b_rcp_half[i] = phase_recip(inc_b_half);
         buses->ring1_p29_a[i] = (uint32_t)(0x1234567u * (i + 1u)) * 2u
             & 0x1FFFFFFFu;
         buses->ring1_p29_b[i] = (uint32_t)(0x2468ACFu * (i + 1u)) * 2u
@@ -334,6 +371,7 @@ void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate)
     for (i = 0u; i < 2u; i++) {
         kr55_osc_set_freq(&buses->ring2_osc[i].osc, ring2_hz[i], sample_rate);
         buses->ring2_osc[i].duty = duty_from_percent(ring2_duty_pct[i]);
+        buses->ring2_osc[i].inc_rcp = phase_recip(buses->ring2_osc[i].osc.inc);
         buses->ring2_osc[i].osc.phase =
             (uint32_t)(0x2468ACFu * (i + 1u)) & KR55_PHASE_MASK;
     }

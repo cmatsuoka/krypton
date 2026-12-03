@@ -252,6 +252,7 @@ int32_t kr55_biquad_process(struct kr55_biquad *filter, int32_t sample_q31);
 struct kr55_pulse {
     struct kr55_osc osc;
     uint32_t duty;          /* 28-bit phase threshold */
+    uint64_t inc_rcp;       /* high-precision reciprocal of inc, for PolyBLEP */
 };
 
 /* One sample of the four shared generators. ring1 and ring2 are Q31. The
@@ -291,6 +292,12 @@ struct kr55_buses {
     int32_t noise_y2;
     uint32_t ring1_p29_a[3];
     uint32_t ring1_p29_b[3];
+    /* PolyBLEP reciprocals for the output-rate and 2x subsample domains, so
+     * the edge correction never divides per sample. */
+    uint64_t ring1_a_rcp[3];
+    uint64_t ring1_a_rcp_half[3];
+    uint64_t ring1_b_rcp[3];
+    uint64_t ring1_b_rcp_half[3];
     int32_t ring1_prev[3];
     int32_t ring1_im_prev;
 };
