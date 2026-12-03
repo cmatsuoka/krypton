@@ -22,6 +22,14 @@
  * target. */
 #define KR55_CLEAR_CHUNK_FRAMES 1024u
 
+/* Largest run of samples processed between two sequencer step events. The
+ * per-block path generates this many bus frames into a scratch array, then
+ * runs each active voice over the whole run, so the voice dispatch and its
+ * bus read are hoisted out of the inner sample loop. The sequencer can fire a
+ * step in the middle of a caller's buffer, which starts new voices and can
+ * change the bus mask, so a run is cut at every step boundary. */
+#define KR55_BLOCK_FRAMES 64u
+
 static void clear_stereo(int16_t *stereo_out, size_t frames)
 {
     while (frames > 0u) {
@@ -150,13 +158,123 @@ static unsigned int context_bus_need(const struct kr55_context_s *ctx,
     return need;
 }
 
+/* True when every panel gain is unity. The mixer then reduces to a plain sum
+ * of the voices followed by a single Q31 saturation, so the fast block path can
+ * accumulate into one mono row instead of six per-group rows. */
+static int mixer_is_unity(const struct kr55_mixer *mixer)
+{
+    unsigned int group;
+
+    if (mixer->master_q16 != KR55_Q16_ONE) {
+        return 0;
+    }
+    for (group = 0u; group < (unsigned int)KRYPTON_VOLUME_GROUP_COUNT; group++) {
+        if (mixer->group_q16[group] != KR55_Q16_ONE) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Render one block with the unity-gain fast path: sum the voices into a single
+ * row and saturate once. This is bit-identical to the group mixer at unity. */
+static void render_block_unity(struct kr55_context_s *ctx,
+                               const struct kr55_bus_frame *bus,
+                               int16_t *stereo_out, size_t frames)
+{
+    int64_t mix[KR55_BLOCK_FRAMES];
+    size_t i;
+    unsigned int v;
+
+    memset(mix, 0, frames * sizeof(mix[0]));
+
+    for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+        struct kr55_voice *voice = &ctx->voices[v];
+
+        if (voice->active == 0) {
+            continue;
+        }
+        for (i = 0u; i < frames; i++) {
+            if (voice->active == 0) {
+                break;
+            }
+            mix[i] += (int64_t)kr55_voice_process(voice, &bus[i]);
+        }
+    }
+
+    for (i = 0u; i < frames; i++) {
+        int16_t sample = (int16_t)kr55_q31_to_q15(kr55_sat_i64_to_i32(mix[i]));
+
+        stereo_out[i * 2u] = sample;
+        stereo_out[i * 2u + 1u] = sample;
+    }
+}
+
+/* Render one block through the six panel groups. Needed whenever a group or the
+ * master gain is not unity. */
+static void render_block_groups(struct kr55_context_s *ctx,
+                                const struct kr55_bus_frame *bus,
+                                int16_t *stereo_out, size_t frames)
+{
+    int64_t group_sum[KR55_BLOCK_FRAMES][KRYPTON_VOLUME_GROUP_COUNT];
+    size_t i;
+    unsigned int v;
+
+    memset(group_sum, 0, frames * sizeof(group_sum[0]));
+
+    for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+        struct kr55_voice *voice = &ctx->voices[v];
+        unsigned int group;
+
+        if (voice->active == 0) {
+            continue;
+        }
+        group = voice->group;
+        for (i = 0u; i < frames; i++) {
+            if (voice->active == 0) {
+                break;
+            }
+            group_sum[i][group] +=
+                (int64_t)kr55_voice_process(voice, &bus[i]);
+        }
+    }
+
+    for (i = 0u; i < frames; i++) {
+        int32_t mono = kr55_mixer_process(&ctx->mixer, group_sum[i]);
+        int16_t sample = (int16_t)kr55_q31_to_q15(mono);
+
+        stereo_out[i * 2u] = sample;
+        stereo_out[i * 2u + 1u] = sample;
+    }
+}
+
+/* Render `frames` (<= KR55_BLOCK_FRAMES) samples with a fixed bus mask. The
+ * buses are generated once into a scratch row, every active voice is run over
+ * the whole row, and the per-sample mixer stage follows. Voices that fall
+ * idle inside the row simply stop contributing. */
+static void render_block(struct kr55_context_s *ctx, unsigned int bus_need,
+                         int16_t *stereo_out, size_t frames)
+{
+    struct kr55_bus_frame bus[KR55_BLOCK_FRAMES];
+    size_t i;
+
+    for (i = 0u; i < frames; i++) {
+        kr55_buses_process_mask(&ctx->buses, &bus[i], bus_need);
+    }
+
+    if (mixer_is_unity(&ctx->mixer)) {
+        render_block_unity(ctx, bus, stereo_out, frames);
+    } else {
+        render_block_groups(ctx, bus, stereo_out, frames);
+    }
+}
+
 void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
     unsigned int bus_need;
     unsigned int active;
     size_t i;
-    unsigned int v;
 
     if (frames == 0u) {
         return;
@@ -183,37 +301,44 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
 
     /* The engine is mono: the voices sum into six group buses, the panel
      * gains scale each group, and the same master-scaled sample is written to
-     * both channels. */
-    for (i = 0u; i < frames; i++) {
-        struct kr55_bus_frame bus;
-        int64_t group_sum[KRYPTON_VOLUME_GROUP_COUNT] = { 0 };
-        int32_t mono;
-        int16_t sample;
+     * both channels. Runs are cut at sequencer step events, because a step can
+     * start voices and change the bus mask. */
+    i = 0u;
+    while (i < frames) {
+        size_t remain = frames - i;
+        size_t block = (remain < KR55_BLOCK_FRAMES) ? remain
+                                                   : KR55_BLOCK_FRAMES;
 
-        /* The sequencer can trigger a voice in the middle of the buffer. When
-         * it does, recompute the bus mask so a newly active voice never reads
-         * a bus this buffer did not generate. */
         if (ctx->sequencer.running != 0u) {
-            if (kr55_pattern_tick(ctx) != 0u) {
-                bus_need = context_bus_need(ctx, &active);
+            struct kr55_sequencer *seq = &ctx->sequencer;
+            int started = (seq->active != 0) && (seq->active_steps != 0u) &&
+                          (seq->started != 0u);
+            size_t fire_sample = 0u;
+
+            if ((seq->active != 0) && (seq->active_steps != 0u) &&
+                ((seq->started == 0u) || (seq->step_pos == 0u))) {
+                /* This run begins on a step boundary. Tick first so the
+                 * triggered voices are included in the bus mask and the run
+                 * length is bounded by the new step. */
+                if (kr55_pattern_tick(ctx) != 0u) {
+                    bus_need = context_bus_need(ctx, &active);
+                }
+                started = (seq->started != 0u);
+                fire_sample = 1u;
+            }
+
+            if (started != 0) {
+                size_t available = fire_sample + (size_t)seq->step_pos;
+
+                if (block > available) {
+                    block = available;
+                }
+                seq->step_pos -= (uint32_t)(block - fire_sample);
             }
         }
 
-        kr55_buses_process_mask(&ctx->buses, &bus, bus_need);
-
-        for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
-            if (ctx->voices[v].active != 0) {
-                unsigned int group = ctx->voices[v].group;
-
-                group_sum[group] +=
-                    (int64_t)kr55_voice_process(&ctx->voices[v], &bus);
-            }
-        }
-
-        mono = kr55_mixer_process(&ctx->mixer, group_sum);
-        sample = (int16_t)kr55_q31_to_q15(mono);
-        stereo_out[i * 2u] = sample;
-        stereo_out[i * 2u + 1u] = sample;
+        render_block(ctx, bus_need, stereo_out + i * 2u, block);
+        i += block;
     }
 }
 
