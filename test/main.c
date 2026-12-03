@@ -702,7 +702,7 @@ static int command_gate(void)
 }
 
 /* Body model: the swept oscillator must follow 54 + 5*exp(-t/0.025) Hz, the
- * envelope must decay, and the optional resonator must ring at its frequency. */
+ * envelope must decay. */
 static int command_body(void)
 {
     const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
@@ -769,113 +769,6 @@ static int command_body(void)
     } else {
         printf("ok  : the body model idles after %ld samples in total\n",
                sweep_frames + n);
-    }
-
-    /* Optional resonator: an impulse at 484 Hz must ring at 484 Hz. */
-    {
-        struct kr55_resonator res;
-        double prev = 0.0;
-        double first_cross = -1.0;
-        double last_cross = -1.0;
-        long crossings = 0;
-        double freq;
-        long start = 2000;
-        long stop = 20000;
-
-        kr55_resonator_init(&res, 484u, 484u, 0u, 100000u, 32u, fs);
-        kr55_resonator_trigger(&res);
-
-        for (n = 0; n < stop; n++) {
-            int32_t y = kr55_resonator_process(
-                &res, (n == 0) ? INT32_MAX : 0);
-            double cur = (double)y;
-
-            if ((n >= start) && (prev <= 0.0) && (cur > 0.0)) {
-                double frac = -prev / (cur - prev);
-                double t = (double)(n - 1) + frac;
-
-                if (first_cross < 0.0) {
-                    first_cross = t;
-                } else {
-                    last_cross = t;
-                }
-                crossings++;
-            }
-            prev = cur;
-        }
-
-        if (crossings < 10) {
-            fail("the resonator did not ring");
-        } else {
-            freq = (double)(crossings - 1) * (double)fs
-                   / (last_cross - first_cross);
-            printf("resonator ring: %.1f Hz (target 484 Hz)\n", freq);
-            if ((freq < 474.0) || (freq > 494.0)) {
-                fail("the resonator rings at the wrong frequency");
-            } else {
-                ok("the optional resonator rings at its configured frequency");
-            }
-        }
-    }
-
-    /* Optional swept resonator: with a non-zero pitch time the ring must follow
-     * the same start-to-end Hz trajectory as the body, not jump straight to its
-     * settled frequency. Measure the instantaneous frequency from successive
-     * up-crossings and compare each period against the sweep at its midpoint. */
-    {
-        struct kr55_resonator res;
-        const uint32_t f_s = 600u;
-        const uint32_t f_e = 300u;
-        const uint32_t sweep_us = 200000u;
-        double pc;
-        double prev = 0.0;
-        double prev_t = -1.0;
-        double worst = 0.0;
-        long periods = 0;
-        long start = 400;
-        long stop = (long)(fs / 2u);
-
-        kr55_resonator_init(&res, f_s, f_e, sweep_us, 2000000u, 32u, fs);
-        kr55_resonator_trigger(&res);
-        pc = (double)res.pitch_coef / (double)KR55_Q30_ONE;
-
-        for (n = 0; n < stop; n++) {
-            int32_t y = kr55_resonator_process(
-                &res, (n == 0) ? INT32_MAX : 0);
-            double cur = (double)y;
-
-            if ((n > start) && (prev <= 0.0) && (cur > 0.0)) {
-                double frac = -prev / (cur - prev);
-                double t = (double)(n - 1) + frac;
-
-                if (prev_t >= 0.0) {
-                    double mid = 0.5 * (t + prev_t);
-                    double f_meas = (double)fs / (t - prev_t);
-                    double f_want = (double)f_e
-                        + ((double)f_s - (double)f_e) * pow(1.0 - pc, mid);
-                    double rel = fabs(f_meas - f_want) / f_want;
-
-                    if (rel > worst) {
-                        worst = rel;
-                    }
-                    periods++;
-                }
-                prev_t = t;
-            }
-            prev = cur;
-        }
-
-        if (periods < 20) {
-            fail("the swept resonator did not ring long enough");
-        } else {
-            printf("resonator sweep: worst deviation %.2f %% over %ld periods\n",
-                   worst * 100.0, periods);
-            if (worst > 0.10) {
-                fail("the swept resonator misses the intended Hz trajectory");
-            } else {
-                ok("the swept resonator follows the intended Hz trajectory");
-            }
-        }
     }
 
     return failures == 0 ? 0 : 1;
@@ -2824,7 +2717,7 @@ static void usage(const char *program)
            "                     the kick DC blocker\n"
            "  --env              verify the two-stage envelope against its model\n"
            "  --gate             verify the end gate opens, closes and idles\n"
-           "  --body             verify the swept body model and the resonator\n"
+           "  --body             verify the swept body model\n"
            "  --instruments [dir] render and check the implemented voices\n"
            "                     (default dir: build)\n"
            "  --hats             confirm a closed-hat trigger cuts an open tail\n"

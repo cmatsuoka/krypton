@@ -25,8 +25,12 @@
  * the peak at index 256. The other quadrants are mirrored and negated. */
 #define KR55_SINE_QUAD_SIZE 257
 
-/* Number of points in the soft-clip transfer table. */
+/* Number of points in the soft-clip transfer table (the full [-1, 1] domain). */
 #define KR55_SOFTCLIP_TABLE_SIZE 256
+
+/* Only the non-negative half is stored; the curve is odd and the lookup uses
+ * the magnitude, so the negative mirror and entry 127 are rebuilt. */
+#define KR55_SOFTCLIP_HALF_SIZE (KR55_SOFTCLIP_TABLE_SIZE / 2)
 
 /* 28-bit phase accumulator: one full sine cycle is 2^28. */
 #define KR55_PHASE_MASK 0x0FFFFFFFu
@@ -72,8 +76,9 @@ int16_t kr55_sine_interp(uint32_t phase);
 /* Soft-clip curve over [-3, 3], indexed through u = x/3 in [-1, 1]. The
  * stored value is softclip(3u) / 10 in Q31; the engine multiplies by 10 after
  * the lookup to recover the +/-10 saturation range. Q31 would overflow at 10,
- * so the caller accumulates in int64_t. */
-extern const int32_t kr55_softclip[KR55_SOFTCLIP_TABLE_SIZE];
+ * so the caller accumulates in int64_t. Only entries 128..255 are stored;
+ * see kr55_tables.c. */
+extern const int32_t kr55_softclip_half[KR55_SOFTCLIP_HALF_SIZE];
 
 /* Sine-table phase increment for a frequency in Hz. */
 struct kr55_osc {
@@ -89,8 +94,8 @@ int32_t kr55_env_coef_us(uint32_t time_us, uint32_t sample_rate);
 
 /* Q30 one-pole coefficient for a true time constant: coef = 1 - exp(-1/(tau*fs)).
  * The envelope helper above maps the KR-55's two-speed RC network (its microseconds
- * are fit parameters), while a pitch sweep or a resonator decay needs a literal
- * exponential time constant. For a large tau*fs the first-order form 1/(tau*fs)
+ * are fit parameters), while a pitch sweep needs a literal exponential time
+ * constant. For a large tau*fs the first-order form 1/(tau*fs)
  * differs from 1 - exp(...) by well under a cent over the voice lengths. */
 int32_t kr55_one_pole_coef_us(uint32_t tau_us, uint32_t sample_rate);
 
@@ -185,39 +190,6 @@ void kr55_body_set_overshoot(struct kr55_body *body, uint32_t hz,
                              uint32_t tau_us, uint32_t sample_rate);
 int32_t kr55_body_process(struct kr55_body *body);
 uint8_t kr55_body_idle(const struct kr55_body *body);
-
-/* Optional two-pole resonator, a drop-in alternative to the sine body for a
- * more analogue ring:
- *
- *     y[n] = gain*x[n] + a1*y[n-1] + a2*y[n-2]
- *     a1   = 2*r*cos(w0),  a2 = -r*r,  r = exp(-1/(tau*fs))
- *
- * A frequency sweep moves the coefficients, but recomputing them costs a sine
- * lookup and several multiplies, so they are refreshed every `block` samples
- * (16-32) rather than per sample. The pitch state still advances every sample;
- * the coefficients simply hold still between updates. */
-struct kr55_resonator {
-    int32_t a1;             /* Q30 */
-    int32_t a2;             /* Q30 */
-    int32_t gain;           /* Q30 */
-    int32_t y1;             /* Q31 */
-    int32_t y2;             /* Q31 */
-    int32_t r;              /* Q30 damping magnitude */
-    uint32_t inc_start;
-    uint32_t inc_end;
-    int32_t pitch;          /* Q30 sweep state, 1.0 -> 0 */
-    int32_t pitch_coef;     /* Q30 */
-    uint32_t block;         /* coefficient update period, samples */
-    uint32_t countdown;
-};
-
-void kr55_resonator_init(struct kr55_resonator *res,
-                         uint32_t f_start_hz, uint32_t f_end_hz,
-                         uint32_t pitch_us, uint32_t decay_us,
-                         uint32_t block, uint32_t sample_rate);
-void kr55_resonator_trigger(struct kr55_resonator *res);
-int32_t kr55_resonator_process(struct kr55_resonator *res,
-                               int32_t excite_q31);
 
 /* End gate: a threshold comparator followed by a one-pole release and a voice
  * idle flag. The input is a Q30 level. While the level is at or above the
@@ -554,10 +526,18 @@ int32_t kr55_mixer_process(const struct kr55_mixer *mixer,
  * covers 16, 20, 24 or 32 steps. */
 #define KR55_PATTERN_MAX_STEPS 32
 
+/* The pattern structs are a static lookup table, so packing them costs only an
+ * unaligned pointer load at step rate and saves seven bytes per entry. */
+#if defined(__GNUC__) || defined(__clang__)
+#define KR55_PACKED __attribute__((packed))
+#else
+#define KR55_PACKED
+#endif
+
 struct kr55_pattern {
     uint8_t steps;
     const uint8_t *rom;
-};
+} KR55_PACKED;
 
 /* The pattern table is sparse until more rhythms are transcribed. A group or
  * variation without a pattern returns NULL. Intro and fill-in patterns are one

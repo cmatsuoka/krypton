@@ -10,8 +10,8 @@
  *   - the end gate (kr55_end_gate),
  *   - the asymmetric kick saturator (kr55_kick_saturate) and the DC blocker
  *     that removes its offset from the kick path (kr55_dc_block),
- *   - the swept sine body model and its optional two-pole resonator
- *     (kr55_body, kr55_resonator), with the true-time-constant coefficient
+ *   - the swept sine body model (kr55_body), with the true-time-constant
+ *     coefficient
  *     helper they share (kr55_one_pole_coef_us).
  *
  * All samples are Q31. Envelope values and filter coefficients are Q30,
@@ -363,85 +363,6 @@ uint8_t kr55_body_idle(const struct kr55_body *body)
     return kr55_env2_idle(&body->env);
 }
 
-/* Update the resonator coefficients from the current pitch. Called at block
- * rate only, so a swept body does not pay for the sine lookup per sample. */
-static void resonator_update(struct kr55_resonator *res)
-{
-    uint32_t inc = (uint32_t)((int64_t)res->inc_end
-        + ((((int64_t)res->inc_start - (int64_t)res->inc_end)
-            * (int64_t)res->pitch) >> 30));
-    /* cos(w0) = 1 - 2*sin^2(w0/2). Near a low resonance the direct cosine is
-     * close to 1, where a Q15 sine lookup loses enough precision to detune the
-     * ring by several cents; the half-angle form keeps the accuracy because
-     * sin(w0/2) is small and well resolved by the table. */
-    int32_t sin_half = (int32_t)kr55_sine_interp(inc / 2u) * 32768;
-    int32_t sin2 = kr55_mul_q30(sin_half, sin_half);
-    int32_t cos30 = kr55_sat_i64_to_i32((int64_t)Q30_ONE - 2LL * sin2);
-    int64_t a1 = 2LL * (int64_t)kr55_mul_q30(res->r, cos30);
-
-    res->a1 = kr55_sat_i64_to_i32(a1);
-    res->a2 = -kr55_mul_q30(res->r, res->r);
-}
-
-void kr55_resonator_init(struct kr55_resonator *res,
-                         uint32_t f_start_hz, uint32_t f_end_hz,
-                         uint32_t pitch_us, uint32_t decay_us,
-                         uint32_t block, uint32_t sample_rate)
-{
-    res->inc_end = hz_to_inc(f_end_hz, sample_rate);
-    res->inc_start = (pitch_us == 0u)
-                         ? res->inc_end
-                         : hz_to_inc(f_start_hz, sample_rate);
-    res->pitch = 0;
-    res->pitch_coef = (pitch_us == 0u)
-                          ? 0
-                          : kr55_one_pole_coef_us(pitch_us, sample_rate);
-
-    res->r = Q30_ONE - kr55_one_pole_coef_us(decay_us, sample_rate);
-    res->r = kr55_clamp_i32(res->r, 0, Q30_ONE);
-    res->gain = Q30_ONE - res->r;
-
-    res->block = (block == 0u) ? 32u : block;
-    res->countdown = 0;
-    res->y1 = 0;
-    res->y2 = 0;
-    resonator_update(res);
-}
-
-void kr55_resonator_trigger(struct kr55_resonator *res)
-{
-    res->pitch = Q30_ONE;
-    res->countdown = 0;
-    res->y1 = 0;
-    res->y2 = 0;
-}
-
-int32_t kr55_resonator_process(struct kr55_resonator *res, int32_t excite_q31)
-{
-    int64_t acc;
-    int32_t dec;
-
-    if (res->countdown == 0u) {
-        resonator_update(res);
-        res->countdown = res->block;
-    }
-    res->countdown--;
-
-    acc = (int64_t)kr55_mul_q30_q31(res->gain, excite_q31)
-        + (int64_t)kr55_mul_q30_q31(res->a1, res->y1)
-        + (int64_t)kr55_mul_q30_q31(res->a2, res->y2);
-
-    res->y2 = res->y1;
-    res->y1 = kr55_sat_i64_to_i32(acc);
-
-    if ((res->pitch != 0) && (res->pitch_coef != 0)) {
-        dec = kr55_mul_q30(res->pitch, res->pitch_coef);
-        res->pitch = (dec == 0) ? 0 : res->pitch - dec;
-    }
-
-    return res->y1;
-}
-
 /* End gate: open to unity while the input level is above the threshold, then
  * close through the release one-pole and idle the voice. */
 void kr55_end_gate_init(struct kr55_end_gate *gate, int32_t threshold_q30,
@@ -519,11 +440,12 @@ void kr55_biquad_clear(struct kr55_biquad *filter)
     filter->y2 = 0;
 }
 
-/* Compute high-pass coefficients without touching the filter state, so a
- * run-time frequency change does not reset the filter memory. */
-void kr55_biquad_set_highpass_coeffs(struct kr55_biquad *filter,
-                                     uint32_t freq_hz,
-                                     uint32_t sample_rate)
+/* High-pass and low-pass share the RBJ denominator and differ only in the
+ * sign of the numerator's cos term, so one helper builds both. */
+static void biquad_set_lp_hp_coeffs(struct kr55_biquad *filter,
+                                    uint32_t freq_hz,
+                                    uint32_t sample_rate,
+                                    int highpass)
 {
     const uint32_t q88 = 181u; /* 1/sqrt(2), rounded to Q8.8 */
     int32_t cos30;
@@ -534,14 +456,25 @@ void kr55_biquad_set_highpass_coeffs(struct kr55_biquad *filter,
     int32_t b0;
 
     biquad_common(freq_hz, q88, sample_rate, &cos30, &alpha, &k, &c);
-    half_sum = (int32_t)(((int64_t)Q30_ONE + cos30) / 2);
+    half_sum = (int32_t)(((int64_t)Q30_ONE
+                          + (highpass ? (int64_t)cos30 : -(int64_t)cos30))
+                         / 2);
     b0 = kr55_mul_q30(half_sum, k);
 
     filter->b0 = b0;
-    filter->b1 = (int32_t)(-2LL * b0);
+    filter->b1 = (int32_t)((highpass ? -2LL : 2LL) * b0);
     filter->b2 = b0;
     filter->a1 = (int32_t)(-2LL * c);
     filter->a2 = kr55_mul_q30(Q30_ONE - alpha, k);
+}
+
+/* Compute high-pass coefficients without touching the filter state, so a
+ * run-time frequency change does not reset the filter memory. */
+void kr55_biquad_set_highpass_coeffs(struct kr55_biquad *filter,
+                                     uint32_t freq_hz,
+                                     uint32_t sample_rate)
+{
+    biquad_set_lp_hp_coeffs(filter, freq_hz, sample_rate, 1);
 }
 
 void kr55_biquad_set_highpass(struct kr55_biquad *filter,
@@ -596,23 +529,7 @@ void kr55_biquad_set_lowpass_coeffs(struct kr55_biquad *filter,
                                     uint32_t freq_hz,
                                     uint32_t sample_rate)
 {
-    const uint32_t q88 = 181u; /* 1/sqrt(2), rounded to Q8.8 */
-    int32_t cos30;
-    int32_t alpha;
-    int32_t k;
-    int32_t c;
-    int32_t half_sum;
-    int32_t b0;
-
-    biquad_common(freq_hz, q88, sample_rate, &cos30, &alpha, &k, &c);
-    half_sum = (int32_t)(((int64_t)Q30_ONE - cos30) / 2);
-    b0 = kr55_mul_q30(half_sum, k);
-
-    filter->b0 = b0;
-    filter->b1 = (int32_t)(2LL * b0);
-    filter->b2 = b0;
-    filter->a1 = (int32_t)(-2LL * c);
-    filter->a2 = kr55_mul_q30(Q30_ONE - alpha, k);
+    biquad_set_lp_hp_coeffs(filter, freq_hz, sample_rate, 0);
 }
 
 void kr55_biquad_set_lowpass(struct kr55_biquad *filter,
@@ -641,6 +558,17 @@ int32_t kr55_biquad_process(struct kr55_biquad *filter, int32_t sample_q31)
     filter->y1 = kr55_sat_i64_to_i32(acc);
 
     return filter->y1;
+}
+
+/* Read one entry of the soft-clip curve. Only the non-negative half is stored;
+ * entry 127 is the exact negation of entry 128, and indices below that are
+ * never reached by the magnitude-only lookup. */
+static int32_t softclip_at(uint32_t index)
+{
+    if (index < KR55_SOFTCLIP_HALF_SIZE) {
+        return -kr55_softclip_half[0];
+    }
+    return kr55_softclip_half[index - KR55_SOFTCLIP_HALF_SIZE];
 }
 
 /* Soft clip over [-3, 3], with the table's /10 scaling undone.
@@ -682,12 +610,12 @@ int64_t kr55_softclip_q31(int64_t sample_q31)
     frac = (uint32_t)(pos_q & 0xFFFFFFFFu);
 
     if (pos >= KR55_SOFTCLIP_TABLE_SIZE - 1) {
-        value = (int64_t)kr55_softclip[KR55_SOFTCLIP_TABLE_SIZE - 1] * 10;
+        value = (int64_t)softclip_at(KR55_SOFTCLIP_TABLE_SIZE - 1) * 10;
         return negative ? -value : value;
     }
 
-    v0 = kr55_softclip[pos];
-    v1 = kr55_softclip[pos + 1];
+    v0 = softclip_at((uint32_t)pos);
+    v1 = softclip_at((uint32_t)pos + 1u);
     value = (int64_t)v0 + (((int64_t)(v1 - v0) * (int64_t)frac) >> 32);
     value *= 10;
 
