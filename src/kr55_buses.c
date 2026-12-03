@@ -53,9 +53,10 @@
 static const uint32_t ring1_a_hz[3] = { 8425u, 8948u, 13246u };
 static const uint32_t ring1_b_hz[3] = { 261u, 628u, 1413u };
 
-/* The 4070 inputs are comparator squares, so each pair core is a half-cycle
- * band-limited pulse and the pair product is their XOR. */
-static const uint32_t ring1_duty_pct[3] = { 50u, 50u, 50u };
+/* The 4070 inputs are comparator squares all trimmed to 50 %, so each pair
+ * core is a half-cycle band-limited pulse and the pair product is their
+ * XOR. The duty is a Q28 phase threshold. */
+#define RING1_DUTY (PHASE_FULL / 2u)
 
 /* Pair weights (Q30 of the normalized sum). Fitted to the recorded grid. */
 static const int32_t ring1_w_q30[3] = {
@@ -165,14 +166,13 @@ static int32_t pulse_square(uint32_t phase, uint32_t inc, uint32_t duty)
     return kr55_sat_i64_to_i32(value);
 }
 
-/* One sample of the three Ring1 pair products. The a cores are plain
- * sines; the b cores are sine plus a third harmonic, with the sum scaled to
- * one half so it stays inside Q31. */
 /* One subsample of the pair products. The oversampled phases live in a
  * 2^29-unit accumulator (a 2x finer grid), so the two 2x-domain samples of
  * one output period sit at p29 and p29 + inc, and each Q28 lookup is the
- * accumulator shifted right by one. The cross-pair products computed here
- * can be filtered before they alias. */
+ * accumulator shifted right by one. At half == 0 the accumulator holds the
+ * output-domain phase and the full edge width, so the first subsample is
+ * also the pair product the weighting uses. The cross-pair products
+ * computed here can be filtered before they alias. */
 static void ring1_pair2(struct kr55_buses *buses, uint32_t half, int32_t p[3])
 {
     unsigned int k;
@@ -186,28 +186,19 @@ static void ring1_pair2(struct kr55_buses *buses, uint32_t half, int32_t p[3])
                                    : ((buses->ring1_a[k].inc + 1u) >> 1);
         uint32_t db = (half == 0u) ? buses->ring1_b[k].inc
                                    : ((buses->ring1_b[k].inc + 1u) >> 1);
-        int32_t sa = pulse_square(pa, da, buses->ring1_duty[k]);
-        int32_t sb = pulse_square(pb, db, buses->ring1_duty[k]);
+        int32_t sa = pulse_square(pa, da, RING1_DUTY);
+        int32_t sb = pulse_square(pb, db, RING1_DUTY);
 
         p[k] = kr55_mul_q31_sat(sa, sb);
     }
 }
 
-/* The pair products of the first 2x subsample, on the same Q29 phases. */
-static void ring1_cores(struct kr55_buses *buses, int32_t p[3])
+/* The three cross-pair products, the Q15 base junction's input. */
+static int64_t ring1_cross(const int32_t p[3])
 {
-    unsigned int k;
-
-    for (k = 0u; k < 3u; k++) {
-        uint32_t pa = (buses->ring1_p29_a[k] >> 1) & KR55_PHASE_MASK;
-        uint32_t pb = (buses->ring1_p29_b[k] >> 1) & KR55_PHASE_MASK;
-        int32_t sa = pulse_square(pa, buses->ring1_a[k].inc,
-                                  buses->ring1_duty[k]);
-        int32_t sb = pulse_square(pb, buses->ring1_b[k].inc,
-                                  buses->ring1_duty[k]);
-
-        p[k] = kr55_mul_q31_sat(sa, sb);
-    }
+    return kr55_mul_q31_sat(p[0], p[1])
+         + kr55_mul_q31_sat(p[0], p[2])
+         + kr55_mul_q31_sat(p[1], p[2]);
 }
 
 static int32_t ring1_sample(struct kr55_buses *buses, int32_t white)
@@ -218,12 +209,17 @@ static int32_t ring1_sample(struct kr55_buses *buses, int32_t white)
     int64_t cross0;
     int64_t cross1;
     int64_t im;
-    int64_t im_prev;
+    int32_t im_prev;
     int32_t fil0;
     int32_t fil1;
     unsigned int k;
 
-    ring1_cores(buses, p);
+    /* The first 2x subsample doubles as the pair sum's input: at half == 0
+     * the phases and the edge width are output-domain, so its p[] feeds the
+     * weighted sum directly and the second pair-product evaluation per
+     * sample is saved. */
+    ring1_pair2(buses, 0u, p);
+    ring1_pair2(buses, 1u, p2);
     for (k = 0u; k < 3u; k++) {
         /* Advance the oversampled accumulators by one output period. */
         buses->ring1_p29_a[k] = (buses->ring1_p29_a[k]
@@ -243,14 +239,8 @@ static int32_t ring1_sample(struct kr55_buses *buses, int32_t white)
      * out instead of aliasing into the render. The two subsamples pass the
      * antialias pair (designed for the doubled rate); the decimated result
      * is what the base junction mixes into the bus. */
-    ring1_pair2(buses, 0u, p2);
-    cross0 = kr55_mul_q31_sat(p2[0], p2[1])
-           + kr55_mul_q31_sat(p2[0], p2[2])
-           + kr55_mul_q31_sat(p2[1], p2[2]);
-    ring1_pair2(buses, 1u, p2);
-    cross1 = kr55_mul_q31_sat(p2[0], p2[1])
-           + kr55_mul_q31_sat(p2[0], p2[2])
-           + kr55_mul_q31_sat(p2[1], p2[2]);
+    cross0 = ring1_cross(p);
+    cross1 = ring1_cross(p2);
 
     fil0 = kr55_sat_i64_to_i32(cross0 >> 1);
     fil0 = kr55_biquad_process(&buses->ring1_im_lp1, fil0);
@@ -329,7 +319,6 @@ void kr55_buses_init(struct kr55_buses *buses, uint32_t sample_rate)
     for (i = 0u; i < 3u; i++) {
         kr55_osc_set_freq(&buses->ring1_a[i], ring1_a_hz[i], sample_rate);
         kr55_osc_set_freq(&buses->ring1_b[i], ring1_b_hz[i], sample_rate);
-        buses->ring1_duty[i] = duty_from_percent(ring1_duty_pct[i]);
         buses->ring1_p29_a[i] = (uint32_t)(0x1234567u * (i + 1u)) * 2u
             & 0x1FFFFFFFu;
         buses->ring1_p29_b[i] = (uint32_t)(0x2468ACFu * (i + 1u)) * 2u

@@ -280,7 +280,6 @@ struct kr55_bus_frame {
 struct kr55_buses {
     struct kr55_osc ring1_a[3];
     struct kr55_osc ring1_b[3];
-    uint32_t ring1_duty[3];
     struct kr55_pulse ring2_osc[2];
     struct kr55_biquad ring1_hp;
     struct kr55_biquad ring1_im_lp1;
@@ -292,7 +291,7 @@ struct kr55_buses {
     int32_t noise_y2;
     uint32_t ring1_p29_a[3];
     uint32_t ring1_p29_b[3];
-    int64_t ring1_im_prev;
+    int32_t ring1_im_prev;
 };
 
 /* Which shared buses a render must generate. krypton_process derives this
