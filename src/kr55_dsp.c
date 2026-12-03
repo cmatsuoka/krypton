@@ -238,6 +238,10 @@ void kr55_body_init(struct kr55_body *body,
     body->sub_ratio_q16 = 0;
     body->bend_len = 0;
     body->bend_pos = 0;
+    body->bend_value = 0;
+    body->bend_step = 0;
+    body->bend_accel = 0;
+    body->bend_step0 = 0;
     body->inc_overshoot = 0;
     body->overshoot = 0;
     body->overshoot_coef = 0;
@@ -263,6 +267,23 @@ void kr55_body_set_bend(struct kr55_body *body, uint32_t bend_us,
     body->bend_pos = 0;
     if (body->bend_len == 0u) {
         body->bend_len = 0u;
+        body->bend_value = 0;
+        body->bend_step = 0;
+        body->bend_accel = 0;
+        body->bend_step0 = 0;
+    } else {
+        /* The quadratic glide is
+         *   inc = inc_end + span * (len^2 - pos^2) / len^2.
+         * Keep that numerator in Q32 and step it with the constant second
+         * difference 2*span/len^2, so the per-sample divide disappears. */
+        int64_t span = (int64_t)body->inc_start - (int64_t)body->inc_end;
+        int64_t den = (int64_t)body->bend_len * (int64_t)body->bend_len;
+        int64_t one = (int64_t)1 << 32;
+
+        body->bend_value = span * one;
+        body->bend_step = (span * one) / den;
+        body->bend_accel = ((span * 2) * one) / den;
+        body->bend_step0 = body->bend_step;
     }
 }
 
@@ -283,27 +304,31 @@ void kr55_body_trigger(struct kr55_body *body)
     body->osc.phase = body->start_phase;
     body->sub_osc.phase = 0;
     body->bend_pos = 0;
+    if (body->bend_len != 0u) {
+        int64_t span = (int64_t)body->inc_start - (int64_t)body->inc_end;
+
+        body->bend_value = span * ((int64_t)1 << 32);
+        body->bend_step = body->bend_step0;
+    }
     body->pitch = Q30_ONE;
     body->overshoot = Q30_ONE;
     kr55_env2_trigger(&body->env);
 }
 
 /* Quadratic bend: inc = end + (start-end)*(1 - (pos/len)^2), i.e. the
- * frequency holds near the start and then drops faster. */
-static uint32_t body_bend_inc(const struct kr55_body *body)
+ * frequency holds near the start and then drops faster. The numerator is
+ * advanced with the constant second difference computed at set_bend time. */
+static uint32_t body_bend_inc(struct kr55_body *body)
 {
-    int64_t span = (int64_t)body->inc_start - (int64_t)body->inc_end;
-    int64_t len = (int64_t)body->bend_len;
-    int64_t num;
-    int64_t den;
+    int64_t value;
 
     if ((body->bend_len == 0u) || (body->bend_pos >= body->bend_len)) {
         return body->inc_end;
     }
-    num = (int64_t)(body->bend_len - body->bend_pos)
-        * (int64_t)(body->bend_len + body->bend_pos);
-    den = len * len;
-    return (uint32_t)((int64_t)body->inc_end + (span * num) / den);
+    value = body->bend_value;
+    body->bend_value -= body->bend_step;
+    body->bend_step += body->bend_accel;
+    return (uint32_t)((int64_t)body->inc_end + (value >> 32));
 }
 
 int32_t kr55_body_process(struct kr55_body *body)

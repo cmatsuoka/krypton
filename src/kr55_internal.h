@@ -165,6 +165,14 @@ struct kr55_body {
      * keeps the one-pole exponential sweep every other body voice uses. */
     uint32_t bend_len;      /* sweep length in samples, 0 = exponential */
     uint32_t bend_pos;      /* elapsed samples in the bend */
+    /* The bend numerator len^2 - pos^2 is a quadratic, so its Q32 fixed-point
+     * value and the per-sample difference can be advanced by adding a
+     * constant second difference. This replaces the per-sample division by
+     * len^2 with one reciprocal-free setup at kr55_body_set_bend() time. */
+    int64_t bend_value;     /* Q32 remaining span above inc_end */
+    int64_t bend_step;      /* Q32 change applied to bend_value each sample */
+    int64_t bend_accel;     /* Q32 change applied to bend_step each sample */
+    int64_t bend_step0;     /* bend_step at pos 0, restored on retrigger */
     /* Optional fast pitch overshoot at the strike, added on top of the sweep
      * and decaying on its own short time constant. The bass tom uses it to
      * start the first cycles above the swept pitch, which is the captured
