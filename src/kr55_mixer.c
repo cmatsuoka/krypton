@@ -9,29 +9,30 @@
  * per-instrument settings cannot disagree. Panel and per-instrument gains are
  * attenuators; the master is the only boost stage.
  *
- * The output conversion reserves two guard bits. Up to ten voices can sound at
+ * The output conversion reserves one guard bit. Up to ten voices can sound at
  * once on the hardware (the congas and toms share two channels), and the
  * measured worst-case mix peaks at about 2.6x full scale, so the channel sums
- * are scaled down by four before the Q15 conversion. That lands the worst
- * legal stack near 0.65 full scale. An optional soft-knee limiter (built in by
- * default) then rounds boosted peaks before the final Q15 clamp, so the
- * master's upper gain range does not hard-clip.
+ * are scaled down by two before the Q15 conversion. That lands the worst
+ * legal stack near 1.3 full scale, and the soft-knee limiter (built in by
+ * default) rounds it into the Q15 rail instead of clipping, so the master's
+ * upper gain range does not hard-clip either.
  */
 
 #include "kr55_internal.h"
 
 /* The panel and per-instrument gains are attenuators, matching the hardware
- * faders: silence to unity. The master is the only boost stage, up to four
+ * faders: silence to unity. The master is the only boost stage, up to two
  * times unity, so a host can recover the guard-bit attenuation. These bounds
  * also keep the 64-bit accumulation far inside int64_t on both channels. */
 #define KR55_PANEL_MAX_Q16 KR55_Q16_ONE
-#define KR55_MASTER_MAX_Q16 (4 * KR55_Q16_ONE)
+#define KR55_MASTER_MAX_Q16 (2 * KR55_Q16_ONE)
 
-/* Guard bits before the Q15 output conversion. Two bits cover four full-scale
- * voices, or the ~2.6x measured worst-case mix of every legal simultaneous
- * voice, with margin. The shift happens in int64_t so the guard bits survive
- * instead of clipping at the int32 Q31 rail. */
-#define KR55_MIX_HEADROOM_BITS 2
+/* Guard bit before the Q15 output conversion. It covers two full-scale voices
+ * and halves the measured ~2.6x worst-case mix of every legal simultaneous
+ * voice; the limiter compresses the over-rail remainder into the rail. The
+ * shift happens in int64_t so the guard bit survives instead of clipping at
+ * the int32 Q31 rail. */
+#define KR55_MIX_HEADROOM_BITS 1
 #define KR55_MIX_HEADROOM_SHIFT (16 + KR55_MIX_HEADROOM_BITS)
 #define KR55_MIX_HEADROOM_HALF ((int64_t)1 << (15 + KR55_MIX_HEADROOM_BITS))
 
@@ -163,10 +164,10 @@ void kr55_mixer_pan_coefficients(int32_t gain_q16, int32_t pan_q16,
  * Below the knee the value is unchanged. Above it the excess u over the knee
  * follows y = T + u - u^2 / (4 S), where S is the distance from the knee to
  * the rail. That curve leaves the knee with slope 1, reaches the rail at
- * u = 2 S with slope 0, and is then held there. The guard bits can put the
- * value far above the rail, so u is clamped to 2 S. The final narrow clamp
- * below catches the exact top code. Sign selection, clamping and min/max are
- * all mask arithmetic so the hot path has no limit branches. */
+ * u = 2 S with slope 0, and is then held there. The guard bit and the master
+ * boost can put the value above the rail, so u is clamped to 2 S. The final
+ * narrow clamp below catches the exact top code. Sign selection, clamping and
+ * min/max are all mask arithmetic so the hot path has no limit branches. */
 static int64_t kr55_output_limit(int64_t value)
 {
     int64_t mag = (value < 0) ? -value : value;

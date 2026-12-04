@@ -291,14 +291,15 @@ int krypton_get_pattern_view(const krypton_context ctx,
                              struct krypton_pattern_view *view);
 
 /* Set the master volume, applied to the summed group mix. The argument is a
- * Q16 linear gain in the range 0..4 (0..262144); 1.0 is the default. Zero is
+ * Q16 linear gain in the range 0..2 (0..131072); 1.0 is the default. Zero is
  * silence. Values outside the range are clamped. The master is linear below
  * the limiter knee; above it a soft-knee limiter rounds the boosted peaks and
  * a final Q15 clamp prevents wrap. The limiter is included when
  * KRYPTON_OUTPUT_LIMITER is defined; the Makefile defines it by default.
- * Remove that definition to get the plain hard clamp. Two guard bits (a
- * divide by four) leave headroom for the legal simultaneous voices before the
- * limiter. */
+ * Remove that definition to get the plain hard clamp. One guard bit (a
+ * divide by two) leaves headroom below the rail; the worst legal simultaneous
+ * voices land above it, and the limiter compresses them instead of letting
+ * them hard-clip. */
 void krypton_set_master_volume(krypton_context ctx, int32_t volume_q16);
 
 /* Set one panel group volume. The argument is a Q16 linear attenuator in the

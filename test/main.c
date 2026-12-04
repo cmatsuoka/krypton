@@ -325,7 +325,7 @@ static int command_gain(void)
     /* Gain parameters are Q16 units: 1.0 is 65536. The interesting case is
      * a gain above unity, which a Q31 gain could not represent at all. */
     const int32_t unity = 65536;
-    const int32_t max_level = 262144;   /* 4.0 */
+    const int32_t max_level = 131072;   /* 2.0 */
     int64_t product;
 
     product = kr55_mul_q31_gain(2147483647, unity);
@@ -357,12 +357,12 @@ static int command_gain(void)
     }
 
     product = kr55_mul_q31_gain(2147483647, max_level);
-    if (product != 2147483647LL * 4LL) {
-        printf("FAIL: 4.0 gain gave %lld, expected %lld\n",
-               (long long)product, 2147483647LL * 4LL);
+    if (product != 2147483647LL * 2LL) {
+        printf("FAIL: 2.0 gain gave %lld, expected %lld\n",
+               (long long)product, 2147483647LL * 2LL);
         failures++;
     } else {
-        ok("4.0 gain is exact in 64 bits (a Q31 gain could not hold it)");
+        ok("2.0 gain is exact in 64 bits (a Q31 gain could not hold it)");
     }
 
     return failures == 0 ? 0 : 1;
@@ -2177,7 +2177,7 @@ static int command_mixer(void)
         const size_t loud_frames = fs * 3u / 10u;
         int16_t *quiet = render_all_gains(loud_frames, fs, KR55_Q16_ONE,
                                           KR55_Q16_ONE);
-        int16_t *loud = render_all_gains(loud_frames, fs, 4 * KR55_Q16_ONE,
+        int16_t *loud = render_all_gains(loud_frames, fs, 2 * KR55_Q16_ONE,
                                          KR55_Q16_ONE);
         size_t clipped = 0u;
         size_t quiet_clipped = 0u;
@@ -2205,10 +2205,10 @@ static int command_mixer(void)
                 }
             }
 
-            if (quiet_clipped != 0u) {
-                fail("a unity-gain mix saturates instead of using headroom");
+            if (quiet_clipped == 0u) {
+                fail("a unity-gain dense mix does not ride the limiter");
             } else {
-                ok("a unity-gain mix keeps its headroom");
+                ok("a unity-gain dense mix is rounded into the rail");
             }
             if (wrapped) {
                 fail("a loud mix wraps instead of saturating");
@@ -2236,12 +2236,12 @@ static int command_mixer(void)
             int64_t sum_q31;
             int expected;
         } cases[] = {
-            { (int64_t)20000 << 18, 20000 },
-            { (int64_t)KR55_LIMIT_KNEE_Q15 << 18, KR55_LIMIT_KNEE_Q15 },
-            { (int64_t)32768 << 18, 31130 },
-            { (int64_t)40960 << 18, 32767 },
-            { (int64_t)400000 << 18, 32767 },
-            { -((int64_t)400000 << 18), -32768 }
+            { (int64_t)20000 << 17, 20000 },
+            { (int64_t)KR55_LIMIT_KNEE_Q15 << 17, KR55_LIMIT_KNEE_Q15 },
+            { (int64_t)32768 << 17, 31130 },
+            { (int64_t)40960 << 17, 32767 },
+            { (int64_t)400000 << 17, 32767 },
+            { -((int64_t)400000 << 17), -32768 }
         };
         struct kr55_mixer limiter;
         size_t c;
@@ -3771,18 +3771,18 @@ static int command_api(void)
     if (!buffer_is_silent(buf, frames)) {
         fail("a negative master volume is not clamped to silence");
     }
-    krypton_set_master_volume(ctx, 7 * 65536);
+    krypton_set_master_volume(ctx, 5 * 65536);
     krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
     krypton_process(ctx, buf, frames);
-    krypton_set_master_volume(ctx, 4 * 65536);
+    krypton_set_master_volume(ctx, 2 * 65536);
     krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);
     krypton_process(ctx, buf2, frames);
     if (memcmp(buf, buf2, bytes) != 0) {
-        fail("a master volume above 4.0 was not clamped");
+        fail("a master volume above 2.0 was not clamped");
     }
     krypton_set_master_volume(ctx, KR55_Q16_ONE);
     if (failures == before) {
-        ok("the master volume clamps to 0..4");
+        ok("the master volume clamps to 0..2");
     }
     krypton_set_group_volume(ctx, (krypton_volume_group)99, 0);
     krypton_trigger(ctx, KRYPTON_INSTR_BASS_DRUM, 127u);

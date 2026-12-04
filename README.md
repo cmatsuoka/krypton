@@ -48,7 +48,7 @@ A soft-knee limiter is compiled into the output stage by default so
 master-boosted peaks are rounded before the Q15 rail instead of clipped. The
 feature is included when `KRYPTON_OUTPUT_LIMITER` is defined; the Makefile
 defines it by default. Remove that definition from the Makefile to build the
-plain hard clamp. The two guard bits are present either way.
+plain hard clamp. The one guard bit is present either way.
 
 `krypton_test` modes include `--api` (every public entry point, the MIDI note
 map, range clamping, reset-to-default and the pattern view), `--instruments`

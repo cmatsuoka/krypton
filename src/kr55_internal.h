@@ -522,7 +522,7 @@ void kr55_voice_cut_open_hat(struct kr55_voice *voice);
  * The Makefile defines the macro by default; remove its definition to
  * exclude the feature.
  * The knee starts at 0.80 of the Q15 rail and joins the rail with zero slope,
- * so only boosted mixes near full scale are shaped. */
+ * so dense mixes and boosted peaks are rounded instead of clipped. */
 #if defined(KRYPTON_OUTPUT_LIMITER)
 #define KR55_FX_LIMITER 1
 #else
@@ -539,7 +539,7 @@ void kr55_voice_cut_open_hat(struct kr55_voice *voice);
  * Volume control, not one fader per voice; the library stores one gain and
  * one pan per instrument and the group faders write the instruments their
  * group carries. Panel and per-instrument gains are Q16 attenuators in 0..1,
- * unity by default; the master is the only boost stage and runs 0..4. Pans
+ * unity by default; the master is the only boost stage and runs 0..2. Pans
  * are Q16 positions in 0..65536, centre (half of that, 32768) by default. The
  * per-voice synthesis trims stay in struct kr55_voice and are not panel
  * controls.
@@ -585,8 +585,8 @@ void kr55_mixer_pan_coefficients(int32_t gain_q16, int32_t pan_q16,
 /* Apply the master gain to one channel sum and convert the mix to Q15, rounded
  * and saturated. This is the single hard-saturation point of the mix. The sums may
  * be wider than Q31 because several voices share a channel, so the conversion
- * also removes the two output guard bits; the shift runs in int64_t before the
- * Q15 clamp so the guard bits are not lost at the int32 rail. */
+ * also removes the one output guard bit; the shift runs in int64_t before the
+ * Q15 clamp so the guard bit is not lost at the int32 rail. */
 int16_t kr55_mixer_to_q15(const struct kr55_mixer *mixer, int64_t sum_q31);
 
 /* A rhythm pattern is stored the way the mask ROM stores it: one active-low
