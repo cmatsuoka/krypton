@@ -172,10 +172,22 @@ void krypton_trigger_note(krypton_context ctx, uint8_t note, uint8_t velocity);
 
 /* Select the pattern the sequencer plays. The group is a front-panel button and
  * the variation is one of its A/B/C buttons. An invalid group or variation is
- * ignored. Selecting a pattern resets the playhead to its first step; use
- * krypton_set_variation() to switch banks without restarting. */
+ * ignored. While the sequencer is running the new pattern takes over at the
+ * current playhead position, so a rhythm change does not restart the beat;
+ * while it is stopped the new pattern starts at its first step. To make the
+ * same single-group selection deferred, call krypton_select_rhythms() with the
+ * group's bit OR-ed with KRYPTON_APPLY_NEXT_CYCLE. Use krypton_set_variation()
+ * to switch banks without restarting. */
 void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
                            krypton_variation variation);
+
+/* Schedule flags for krypton_select_rhythms(), OR-ed into the group-button
+ * mask. KRYPTON_APPLY_NOW is zero, so an immediate selection needs no flag.
+ * The flag lives in bit 16 because all sixteen group buttons occupy bits
+ * 0..15; this mirrors the APPLY_NEXT_CYCLE flag of the sibling Mini Pops
+ * library, widened by one bit for the KR-55's sixteen buttons. */
+#define KRYPTON_APPLY_NOW 0x00000000u
+#define KRYPTON_APPLY_NEXT_CYCLE 0x00010000u
 
 /* Select a pattern from a set of simultaneously pressed group buttons, the way
  * the panel behaves when several rhythm selectors are held together. Bit n of
@@ -191,9 +203,25 @@ void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
  * together with a group to its right (groups 11-16) selects the right group
  * and applies the swing amount as if the switch were in ALL RHYTHMS.
  *
- * A zero mask, or an invalid variation, is ignored. Selecting a pattern resets
- * the playhead to its first step. */
-void krypton_select_rhythms(krypton_context ctx, uint16_t group_buttons,
+ * OR KRYPTON_APPLY_NEXT_CYCLE into `group_buttons` to defer the change to the
+ * next pattern cycle:
+ *
+ * - With KRYPTON_APPLY_NOW (the plain mask), a running sequencer takes the new
+ *   pattern at the current playhead position without restarting the beat, and
+ *   cancels any pending change.
+ * - With KRYPTON_APPLY_NEXT_CYCLE, the current cycle finishes on the old
+ *   selection and the new one takes over when the last step wraps to the
+ *   first, starting the new pattern at its first step. A later deferred call
+ *   replaces an earlier pending one. The takeover also clears an armed
+ *   Intro/Fill-in request: a fill due to play on that wrap boundary is
+ *   dropped, so press the Intro/Fill-in button again once the new pattern is
+ *   running.
+ *
+ * While the sequencer is stopped a selection takes effect at once and starts
+ * at its first step, with or without the flag. A zero mask, or an invalid
+ * variation, is ignored. This flag mirrors the scheduling of the sibling Mini
+ * Pops library. */
+void krypton_select_rhythms(krypton_context ctx, uint32_t group_buttons,
                             krypton_variation variation);
 
 /* Switch the A/B/C variation bank of the selected group without restarting the

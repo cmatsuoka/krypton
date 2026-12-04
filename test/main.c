@@ -3107,18 +3107,131 @@ static int command_panel(void)
         ok("5/4 shares the intro/fill-in curve and keeps the left lamp on");
     }
 
-    /* A selection resets the playhead. */
+    /* A running selection keeps the playhead; a stopped one starts at the
+     * first step. */
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
                         (uint8_t)KRYPTON_VARIATION_B);
     krypton_start((krypton_context)ctx);
     tick_steps(ctx, 3u);
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3,
                         (uint8_t)KRYPTON_VARIATION_A);
-    if ((ctx->sequencer.step != 0u) || (ctx->sequencer.started != 0u)) {
-        fail("selecting a pattern did not reset the playhead");
+    if ((ctx->sequencer.step != 3u) || (ctx->sequencer.started == 0u) ||
+        (ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3)) {
+        fail("selecting a pattern while running reset the playhead");
     } else {
-        ok("selecting a pattern resets the playhead");
+        ok("selecting a pattern while running keeps the playhead");
     }
+    krypton_stop((krypton_context)ctx);
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.step != 0u) || (ctx->sequencer.started != 0u)) {
+        fail("selecting a pattern while stopped did not start at step zero");
+    } else {
+        ok("selecting a pattern while stopped starts at step zero");
+    }
+
+    /* A deferred selection keeps the old pattern until the cycle wraps, then
+     * starts the new one at step zero. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    krypton_start((krypton_context)ctx);
+    tick_steps(ctx, 28u);
+    krypton_select_rhythms(
+        (krypton_context)ctx,
+        (uint32_t)button_bit(KRYPTON_GROUP_16_DISCO_1_2_3) |
+            KRYPTON_APPLY_NEXT_CYCLE,
+        KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.pending_valid == 0u) ||
+        (ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE) ||
+        (ctx->sequencer.step != 28u)) {
+        fail("a deferred selection did not queue or changed the pattern early");
+    } else {
+        ok("a deferred selection waits for the cycle wrap");
+    }
+    tick_steps(ctx, 4u);
+    if ((ctx->sequencer.pending_valid != 0u) ||
+        (ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (ctx->sequencer.step != 0u)) {
+        fail("the deferred selection did not take over at the wrap");
+    } else {
+        ok("a deferred selection takes over at the cycle wrap");
+    }
+
+    /* An immediate selection cancels a queued deferred one. */
+    krypton_select_rhythms(
+        (krypton_context)ctx,
+        (uint32_t)button_bit(KRYPTON_GROUP_1_WALTZ) |
+            KRYPTON_APPLY_NEXT_CYCLE,
+        KRYPTON_VARIATION_A);
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    if (ctx->sequencer.pending_valid != 0u) {
+        fail("an immediate selection did not cancel a deferred one");
+    } else {
+        ok("an immediate selection cancels a deferred one");
+    }
+
+    /* A later deferred call replaces the queued buttons outright. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    krypton_start((krypton_context)ctx);
+    tick_steps(ctx, 28u);
+    krypton_select_rhythms(
+        (krypton_context)ctx,
+        (uint32_t)button_bit(KRYPTON_GROUP_16_DISCO_1_2_3) |
+            KRYPTON_APPLY_NEXT_CYCLE,
+        KRYPTON_VARIATION_A);
+    krypton_select_rhythms(
+        (krypton_context)ctx,
+        (uint32_t)button_bit(KRYPTON_GROUP_5_POPS) | KRYPTON_APPLY_NEXT_CYCLE,
+        KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.pending_valid == 0u) ||
+        (ctx->sequencer.pending_buttons != button_bit(KRYPTON_GROUP_5_POPS)) ||
+        (ctx->sequencer.pending_variation != (uint8_t)KRYPTON_VARIATION_A)) {
+        fail("a later deferred selection did not replace an earlier one");
+    } else {
+        ok("a later deferred selection replaces an earlier one");
+    }
+    tick_steps(ctx, 4u);
+    if ((ctx->sequencer.pending_valid != 0u) ||
+        (ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_5_POPS) ||
+        (ctx->sequencer.step != 0u)) {
+        fail("the replaced deferred selection did not take over at the wrap");
+    } else {
+        ok("the replaced deferred selection takes over at the wrap");
+    }
+
+    /* A deferred selection that matches the pattern already running clears
+     * the pending change instead of queueing its own. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    krypton_start((krypton_context)ctx);
+    tick_steps(ctx, 28u);
+    krypton_select_rhythms(
+        (krypton_context)ctx,
+        (uint32_t)button_bit(KRYPTON_GROUP_16_DISCO_1_2_3) |
+            KRYPTON_APPLY_NEXT_CYCLE,
+        KRYPTON_VARIATION_A);
+    krypton_select_rhythms(
+        (krypton_context)ctx,
+        (uint32_t)button_bit(KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE) |
+            KRYPTON_APPLY_NEXT_CYCLE,
+        KRYPTON_VARIATION_B);
+    if (ctx->sequencer.pending_valid != 0u) {
+        fail("a deferred selection of the running pattern kept a pending one");
+    } else {
+        ok("a deferred selection of the running pattern clears a pending one");
+    }
+    tick_steps(ctx, 4u);
+    if ((ctx->sequencer.pending_valid != 0u) ||
+        (ctx->sequencer.group !=
+         (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE) ||
+        (ctx->sequencer.step != 0u)) {
+        fail("the cleared pending selection changed the pattern anyway");
+    } else {
+        ok("the cycle wraps on the running pattern when pending is cleared");
+    }
+    krypton_stop((krypton_context)ctx);
 
     free(ctx);
     return failures == 0 ? 0 : 1;
@@ -3500,6 +3613,8 @@ static int command_api(void)
     krypton_trigger_note(0, KRYPTON_NOTE_BASS_DRUM, 127u);
     krypton_select_rhythm(0, KRYPTON_GROUP_1_WALTZ, KRYPTON_VARIATION_A);
     krypton_select_rhythms(0, 0xFFFFu, KRYPTON_VARIATION_A);
+    krypton_select_rhythms(0, 0xFFFFu | KRYPTON_APPLY_NEXT_CYCLE,
+                           KRYPTON_VARIATION_A);
     krypton_set_variation(0, KRYPTON_VARIATION_B);
     krypton_start(0);
     krypton_stop(0);

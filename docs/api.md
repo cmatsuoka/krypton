@@ -141,7 +141,7 @@ information, and the pattern ROM has no accent track.
 ```c
 void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
                            krypton_variation variation);
-void krypton_select_rhythms(krypton_context ctx, uint16_t group_buttons,
+void krypton_select_rhythms(krypton_context ctx, uint32_t group_buttons,
                             krypton_variation variation);
 void krypton_set_variation(krypton_context ctx, krypton_variation variation);
 void krypton_start(krypton_context ctx);
@@ -153,7 +153,10 @@ int krypton_running(const krypton_context ctx);
 
 `krypton_select_rhythm()` picks one of the sixteen front-panel
 `KRYPTON_GROUP_1_*`–`KRYPTON_GROUP_16_*` buttons and one of its
-`KRYPTON_VARIATION_A/B/C` banks, and resets the playhead to the first step.
+`KRYPTON_VARIATION_A/B/C` banks. While the sequencer is running the new
+pattern takes over at the current playhead position, so changing rhythms does
+not restart the beat; while it is stopped the new pattern starts at its first
+step.
 
 `krypton_select_rhythms()` reproduces holding several group buttons at once:
 bit n of `group_buttons` is group n (`bit 0` = `KRYPTON_GROUP_1_WALTZ`). The
@@ -162,7 +165,21 @@ ahead of the rest, which is the highest set bit — and the special beat
 buttons of the held set force their meter on the winning group: `5/4` forces
 5/4 time (with the highest beat priority), `WALTZ`/`BALLAD` force triple
 time. Holding the Swing button with a group to its right selects that group
-and applies the swing amount for that selection.
+and applies the swing amount for that selection. A running sequencer keeps its
+playhead; a stopped one starts the selection at its first step.
+
+Or-ing `KRYPTON_APPLY_NEXT_CYCLE` (bit 16, above the sixteen group bits) into
+`group_buttons` defers the change, mirroring the sibling Mini Pops library's
+`POPS_APPLY_NEXT_CYCLE`. While the sequencer is running the current cycle
+finishes on the old selection and the new one takes over when the last step
+wraps to the first, starting the new pattern at its first step. A later
+deferred call replaces an earlier one, and an immediate selection cancels a
+queued one; a deferred call whose selection already runs clears the pending
+change instead. The takeover also clears an armed intro/fill-in request — a
+fill due on that wrap boundary is dropped, so press the button again once the
+new pattern is running. While stopped the change applies at once, with or
+without the flag. To defer a single-group selection, pass that group's bit
+together with `KRYPTON_APPLY_NEXT_CYCLE` to `krypton_select_rhythms()`.
 
 `krypton_set_variation()` changes the A/B/C bank without restarting the
 playhead, like the hardware's bank address lines; the new bank takes over at

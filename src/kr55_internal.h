@@ -670,6 +670,9 @@ struct kr55_sequencer {
     uint8_t short_pending;   /* the short two-beat intro fill is armed */
     uint8_t return_step;     /* main step to resume after intro/fill */
     uint8_t lamps;           /* KR55_LAMP_* bits */
+    uint8_t pending_valid;   /* a deferred selection waits for the cycle wrap */
+    uint8_t pending_variation; /* A/B/C bank of the deferred selection */
+    uint16_t pending_buttons;  /* group-button mask of the deferred selection */
     const struct kr55_pattern *pattern; /* selected main pattern */
     const struct kr55_pattern *active;  /* pattern being played */
     const struct kr55_pattern *intro;
@@ -682,6 +685,8 @@ void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
                          uint8_t variation);
 void kr55_pattern_select_buttons(struct kr55_context_s *ctx, uint16_t buttons,
                                  uint8_t variation);
+void kr55_pattern_select_buttons_deferred(struct kr55_context_s *ctx,
+                                          uint16_t buttons, uint8_t variation);
 void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation);
 void kr55_pattern_start(struct kr55_context_s *ctx);
 void kr55_pattern_stop(struct kr55_context_s *ctx);

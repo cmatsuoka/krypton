@@ -465,7 +465,10 @@ chart:
   the Swing group always swings; holding Swing with a group to its right
   selects that group with the swing amount applied;
 - 5/4 shares one intro/fill curve and keeps the left lamp on;
-- selecting a pattern resets the playhead.
+- selecting a pattern while running keeps the playhead; a stopped selection
+  starts at the first step, and the deferred form changes at the cycle wrap;
+- a later deferred selection replaces an earlier pending one, and a deferred
+  selection that matches the pattern already running clears the pending change.
 
 ### Pattern discrepancies
 

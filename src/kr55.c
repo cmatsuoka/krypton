@@ -495,15 +495,21 @@ void krypton_select_rhythm(krypton_context handle, krypton_rhythm_group group,
     kr55_pattern_select(ctx, (uint8_t)group, (uint8_t)variation);
 }
 
-void krypton_select_rhythms(krypton_context handle, uint16_t group_buttons,
+void krypton_select_rhythms(krypton_context handle, uint32_t group_buttons,
                             krypton_variation variation)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+    uint16_t buttons = (uint16_t)(group_buttons & 0xFFFFu);
 
     if (ctx == 0) {
         return;
     }
-    kr55_pattern_select_buttons(ctx, group_buttons, (uint8_t)variation);
+    if ((group_buttons & KRYPTON_APPLY_NEXT_CYCLE) != 0u) {
+        kr55_pattern_select_buttons_deferred(ctx, buttons,
+                                             (uint8_t)variation);
+    } else {
+        kr55_pattern_select_buttons(ctx, buttons, (uint8_t)variation);
+    }
 }
 
 void krypton_set_variation(krypton_context handle, krypton_variation variation)

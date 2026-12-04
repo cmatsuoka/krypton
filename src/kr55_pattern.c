@@ -56,7 +56,7 @@ static const struct kr55_group_route kr55_group_routes
 static void update_lamps(struct kr55_sequencer *seq);
 static void set_main_active(struct kr55_sequencer *seq, uint8_t step);
 static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
-                            uint8_t variation);
+                            uint8_t variation, uint8_t restart);
 
 /* Swing applies to the Swing group in SWING_ONLY mode, to every pattern in
  * ALL_RHYTHMS mode, and always when the Swing button was held together with a
@@ -285,20 +285,56 @@ static uint8_t meter_for(uint16_t buttons, uint8_t selected)
     return (uint8_t)KR55_METER_PATTERN;
 }
 
+/* Resolve the panel semantics of a group-button combination in one place, so
+ * the immediate and deferred call sites cannot drift apart: which group wins
+ * the diode priority, which meter the held beat buttons force, and whether
+ * Swing was held with a group to its right. */
+static void resolve_selection(uint16_t buttons, uint8_t *group, uint8_t *meter,
+                              uint8_t *swing_auto)
+{
+    uint8_t selected = priority_group(buttons);
+
+    *group = selected;
+    *meter = meter_for(buttons, selected);
+    *swing_auto =
+        ((buttons & ((uint16_t)1u << (uint8_t)KRYPTON_GROUP_10_SWING)) != 0u) &&
+                (selected > (uint8_t)KRYPTON_GROUP_10_SWING)
+            ? 1u
+            : 0u;
+}
+
+/* Apply a group-button selection. `restart` is zero for a plain selection:
+ * while the sequencer is running the playhead stays where it is, so a rhythm
+ * change does not reset the position; when stopped the new pattern starts at
+ * its first step. A non-zero `restart` is used when a deferred selection is
+ * applied at the cycle wrap, which starts the new pattern at step zero but
+ * keeps the transport's first-step flag intact because the wrap is already
+ * running the clock. */
 static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
-                            uint8_t variation)
+                            uint8_t variation, uint8_t restart)
 {
     struct kr55_sequencer *seq = &ctx->sequencer;
     uint8_t selected;
+    uint8_t meter;
+    uint8_t swing_auto;
+    uint8_t was_running;
+    uint8_t step;
+    uint32_t step_pos;
+    uint8_t started;
 
     if ((variation >= (uint8_t)KRYPTON_VARIATION_COUNT) || (buttons == 0u)) {
         return;
     }
 
-    selected = priority_group(buttons);
+    was_running = seq->running;
+    step = seq->step;
+    step_pos = seq->step_pos;
+    started = seq->started;
+
+    resolve_selection(buttons, &selected, &meter, &swing_auto);
     seq->group = selected;
     seq->variation = variation;
-    seq->meter = meter_for(buttons, selected);
+    seq->meter = meter;
     seq->pattern = kr55_pattern_lookup(selected, variation);
     seq->steps = main_steps_for(seq, seq->pattern);
     seq->intro = kr55_pattern_intro(selected);
@@ -313,19 +349,35 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
     /* Holding the Swing button with a group to its right selects the right
      * group but also applies the swing amount, as the manual describes. The
      * right group always has a higher number than Swing (group 10). */
-    seq->swing_auto =
-        ((buttons & ((uint16_t)1u << (uint8_t)KRYPTON_GROUP_10_SWING)) != 0u) &&
-                (selected > (uint8_t)KRYPTON_GROUP_10_SWING)
-            ? 1u
-            : 0u;
+    seq->swing_auto = swing_auto;
 
     set_main_active(seq, 0u);
     seq->fill_pending = 0u;
     seq->short_pending = 0u;
+    seq->pending_valid = 0u;
 
-    /* A selection restarts the playhead at the first step. */
-    seq->started = 0u;
-    seq->step_pos = 0u;
+    if ((was_running != 0u) && (restart == 0u)) {
+        /* The hardware swaps the ROM address lines under a running step
+         * counter: the new rhythm takes over at the current position. A
+         * shorter pattern wraps the counter into the new length. */
+        if (seq->steps != 0u) {
+            seq->step = (uint8_t)(step % seq->steps);
+        } else {
+            seq->step = 0u;
+        }
+        seq->active = seq->pattern;
+        seq->active_steps = seq->steps;
+        seq->step_pos = step_pos;
+        seq->started = started;
+    } else {
+        /* A stopped selection, or a deferred selection landing on the cycle
+         * wrap, starts at the first step. The wrap keeps the started flag
+         * because the clock is already advancing into that step. */
+        seq->step = 0u;
+        seq->step_pos = 0u;
+        seq->started = (was_running != 0u) ? started : 0u;
+    }
+
     update_step_period(ctx);
     update_lamps(seq);
 }
@@ -344,7 +396,7 @@ void kr55_pattern_init(struct kr55_context_s *ctx)
     seq->swing_mode = (uint8_t)KRYPTON_SWING_ONLY;
     apply_selection(ctx,
                     (uint16_t)1u << (uint8_t)KRYPTON_GROUP_1_WALTZ,
-                    (uint8_t)KRYPTON_VARIATION_A);
+                    (uint8_t)KRYPTON_VARIATION_A, 0u);
 }
 
 unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte)
@@ -484,7 +536,43 @@ void kr55_pattern_select_buttons(struct kr55_context_s *ctx, uint16_t buttons,
     if (ctx == 0) {
         return;
     }
-    apply_selection(ctx, buttons, variation);
+    apply_selection(ctx, buttons, variation, 0u);
+}
+
+void kr55_pattern_select_buttons_deferred(struct kr55_context_s *ctx,
+                                          uint16_t buttons, uint8_t variation)
+{
+    struct kr55_sequencer *seq;
+    uint8_t selected;
+    uint8_t meter;
+    uint8_t swing_auto;
+
+    if (ctx == 0) {
+        return;
+    }
+    if ((variation >= (uint8_t)KRYPTON_VARIATION_COUNT) || (buttons == 0u)) {
+        return;
+    }
+
+    seq = &ctx->sequencer;
+
+    /* There is no current cycle to finish when the sequencer is stopped, so
+     * the selection takes effect at once and starts from the first step. */
+    if (seq->running == 0u) {
+        seq->pending_valid = 0u;
+        apply_selection(ctx, buttons, variation, 0u);
+        return;
+    }
+
+    resolve_selection(buttons, &selected, &meter, &swing_auto);
+
+    seq->pending_buttons = buttons;
+    seq->pending_variation = variation;
+    seq->pending_valid =
+        ((selected != seq->group) || (variation != seq->variation) ||
+         (meter != seq->meter) || (swing_auto != seq->swing_auto))
+            ? 1u
+            : 0u;
 }
 
 void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
@@ -496,7 +584,7 @@ void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
     if (group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) {
         return;
     }
-    apply_selection(ctx, (uint16_t)1u << group, variation);
+    apply_selection(ctx, (uint16_t)1u << group, variation, 0u);
 }
 
 void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
@@ -517,7 +605,9 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
     }
 
     /* The bank address lines change in place: no playhead reset. If the new
-     * pattern is shorter, wrap the current step into it. */
+     * pattern is shorter, wrap the current step into it. An immediate bank
+     * change cancels a deferred selection, like any other immediate change. */
+    seq->pending_valid = 0u;
     seq->variation = variation;
     seq->pattern = pattern;
     seq->steps = main_steps_for(seq, pattern);
@@ -546,6 +636,7 @@ void kr55_pattern_start(struct kr55_context_s *ctx)
     seq->started = 0u;
     seq->fill_pending = 0u;
     seq->short_pending = 0u;
+    seq->pending_valid = 0u;
     seq->return_step = 0u;
     set_main_active(seq, 0u);
     seq->step_pos = 0u;
@@ -567,6 +658,7 @@ void kr55_pattern_stop(struct kr55_context_s *ctx)
     seq->started = 0u;
     seq->fill_pending = 0u;
     seq->short_pending = 0u;
+    seq->pending_valid = 0u;
     seq->return_step = 0u;
     set_main_active(seq, 0u);
     seq->step_pos = 0u;
@@ -653,6 +745,16 @@ static void advance_step(struct kr55_context_s *ctx)
     uint8_t next = (uint8_t)(seq->step + 1u);
 
     if (seq->mode == (uint8_t)KR55_MODE_MAIN) {
+        /* A deferred selection finishes the current cycle on the old pattern
+         * and takes over at the wrap, starting the new pattern at step zero.
+         * This is the same point the hardware changes the ROM address lines
+         * and is the deferred form of the immediate selection. */
+        if ((seq->pending_valid != 0u) && (next >= seq->steps)) {
+            apply_selection(ctx, seq->pending_buttons, seq->pending_variation,
+                            1u);
+            return;
+        }
+
         /* The short fill plays the tail of the intro curve in place of the
          * rest of the current measure. The tail is aligned so its last step
          * falls on the bar line, which is how the owner's manual describes it:
