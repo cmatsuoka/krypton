@@ -262,8 +262,8 @@ struct krypton_pattern_view {
     krypton_variation variation;   /* selected A/B/C bank */
 
     /* Length of the pattern in sixteenth-note steps, after the beat buttons
-     * have trimmed it: 32 (two 4/4 bars), 24 (3/4) or 20 (5/4). Zero when the
-     * selected group/variation has no stored pattern. */
+     * have trimmed it: 32 (two 4/4 bars), 24 (3/4 or 6/8) or 20 (5/4). Zero
+     * when the selected group/variation has no stored pattern. */
     unsigned int step_count;
 
     /* Quarter-note beats in one measure: 3, 4 or 5. The step grid is always

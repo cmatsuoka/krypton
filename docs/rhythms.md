@@ -7,9 +7,9 @@ column play at the same level; loudness is set only by the panel's six volume
 groups and the master volume.
 
 `O` is a hit and `-` is a rest. 4/4 rhythms are two measures on a
-sixteenth-note grid (32 steps), 3/4 rhythms are 24 steps, and the 5/4 rhythms
-are a single 20-step measure. Intro and fill-in patterns are one measure (16
-steps) unless noted.
+sixteenth-note grid (32 steps), 3/4 and 6/8 rhythms use the 24-step window, and
+the 5/4 rhythms are a single 20-step measure. Intro and fill-in patterns are
+one measure: 16 steps in 4/4, 12 steps in the 6/8 Ballad, and 20 steps in 5/4.
 
 Sections are in **front-panel order** (buttons 1–16). Each group's three
 patterns are the A/B/C variations selected by the panel variation buttons.
@@ -43,9 +43,12 @@ The special beat buttons modify the group that wins the selection:
 - When several beat buttons are held, the order is `5/4`, then Ballad, then
   Waltz.
 
-Ballad alone stays in its stored 4/4 metre but plays at half tempo. Holding
-the Swing button (group 10) together with a group to its right selects the
-right group and applies the swing amount to it.
+Ballad alone is 6/8 and uses the same 24-step early-reset window as the 3/4
+groups, so its stored 32-step block loses the four-step holes at addresses
+23-20 and 7-4. It also runs on the same step clock as every other group; the
+chart's triplet feel is not a tempo change. Holding the Swing button (group 10)
+together with a group to its right selects the right group and applies the
+swing amount to it.
 
 ## Swing
 
@@ -126,41 +129,41 @@ TT  --O------------- ----OOOO--------
 
 ## Ballad (panel 2)
 
-*4/4*
+*6/8*
 
 ### Ballad 1
 
 ```
-BD  O-------------O-O-------------O-
-SD  ------O---------------O---------
-CY  O-O-O-O-----O-O-O-OOO-O-----O-O-
+BD  O---------O-O---------O-
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-
+RS  ------O-----------O-----
 ```
 
 ### Ballad 2
 
 ```
-BD  O-------------O-O-------------O-
-SD  ------O---------------O---------
-HH1 O-O-O-O-----O-O-O-OOO-O-----O-O-
+BD  O---------O-O---------O-
+SD  ------O-----------O-----
+HH1 O-O-O-O-O-O-O-OOO-O-O-O-
 ```
 
 ### Ballad 3
 
 ```
-BD  O-------------O-O-------------O-
-HH1 O-O-O-O-----O-O-O-O-O-O-----O-O-
-RS  ------O---------------O---------
+BD  O---------O-O---------O-
+SD  ------O-----------O-----
+CY  O-O-O-O-O-O-O-OOO-O-O-O-
 ```
 
 ### Intro / Fill-in
 
 ```
-    INTRO            FILL-IN
-BD  O-------------O- O-------------O-
-SD  --OOO-O-----O-O- O-O-O-O-----O-O-
-HH1 O-O-O-O-----O-O- O-O-O-O-----O-O-
-BT  ------O-----O-O- ------O-----O-O-
-TT  --OOO----------- O-O-O-----------
+    INTRO        FILL-IN
+BD  O---------O- O---------O-
+SD  --OOO-O-O-O- O-O-O-O-O-O-
+HH1 O-O-O-O-O-O- O-O-O-O-O-O-
+BT  ------O-O-O- ------O-O-O-
+TT  --OOO------- O-O-O-------
 ```
 
 

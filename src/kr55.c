@@ -641,8 +641,8 @@ void krypton_set_instr_pan(krypton_context handle, krypton_instr instr,
 
 /* Quarter-note beats in one measure of the effective pattern. The length is
  * the meter-trimmed play length held by the sequencer: 32 steps are two 4/4
- * bars, 24 steps are two 3/4 bars and 20 steps are one 5/4 bar. Anything else
- * is a one-measure pattern of steps / 4 beats. */
+ * bars, 24 steps are two 3/4 or 6/8 bars and 20 steps are one 5/4 bar.
+ * Anything else is a one-measure pattern of steps / 4 beats. */
 static unsigned int view_beats_per_measure(uint8_t steps)
 {
     if (steps == 32u) {

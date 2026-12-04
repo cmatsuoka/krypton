@@ -152,6 +152,13 @@ TRIPLE_ADDRESSES = (
     list(range(3, -1, -1))
 )
 
+# One physical 16-step ROM bar, read with the same 3/4 (and 6/8 Ballad)
+# window: the four steps at addresses 7-4 are skipped.
+TRIPLE_MEASURE_ADDRESSES = (
+    list(range(15, 11, -1)) + list(range(11, 7, -1)) +
+    list(range(3, -1, -1))
+)
+
 
 def rom_check(rom_path, patterns):
     """Check every library pattern against the mask-ROM image."""
@@ -169,14 +176,14 @@ def rom_check(rom_path, patterns):
             base = group * 32
             candidates.append(bytes(rom[base + (31 - p)]
                                     for p in range(steps)))
-        elif slot == 'intro':
-            base = group * 32
-            candidates.append(bytes(rom[base + (15 - p)]
-                                    for p in range(steps)))
-        elif slot == 'fill':
-            base = group * 32
-            candidates.append(bytes(rom[base + 16 + (15 - p)]
-                                    for p in range(steps)))
+        elif slot in ('intro', 'fill'):
+            base = group * 32 + (0 if slot == 'intro' else 16)
+            if steps == 12:
+                candidates.append(bytes(rom[base + a]
+                                        for a in TRIPLE_MEASURE_ADDRESSES))
+            else:
+                candidates.append(bytes(rom[base + (15 - p)]
+                                        for p in range(steps)))
         else:
             for bank in (1, 2, 3):
                 base = bank * 512 + group * 32

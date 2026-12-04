@@ -14,9 +14,10 @@
  * The tempo is a Q16 BPM value. A sixteenth-note step lasts
  * 15 * sample_rate / bpm samples, which is held as an exact whole plus
  * fractional sample count and handed out one sample at a time, so fractional
- * tempos do not drift. Ballad plays at half tempo. Swing lengthens the first
- * step of each pair and shortens the second by the same amount, so a pair
- * keeps the exact straight duration and the clock still does not drift.
+ * tempos do not drift. Every group, Ballad included, uses the same step clock;
+ * the meter only changes how many steps make a measure. Swing lengthens the
+ * first step of each pair and shortens the second by the same amount, so a
+ * pair keeps the exact straight duration and the clock still does not drift.
  */
 
 #include <string.h>
@@ -152,16 +153,13 @@ static void set_step_period(struct kr55_sequencer *seq, uint64_t num,
     }
 }
 
-/* The exact straight sixteenth-note period in samples, as num/den. Ballad
- * plays at half tempo, so its step period is twice that of every other group.
- * The tempo value itself is still the panel tempo. */
+/* The exact straight sixteenth-note period in samples, as num/den. The panel
+ * tempo sets one clock for every group; the Ballad pattern keeps the same
+ * sixteenth-note step as the rest of the rhythms. */
 static uint64_t step_period_num(const struct kr55_context_s *ctx)
 {
-    uint64_t sixteenth = 15u;
+    const uint64_t sixteenth = 15u;
 
-    if (ctx->sequencer.group == (uint8_t)KRYPTON_GROUP_2_BALLAD) {
-        sixteenth = 30u;
-    }
     return sixteenth * ctx->sample_rate * 65536u;
 }
 
@@ -229,7 +227,8 @@ void kr55_pattern_set_sample_rate(struct kr55_context_s *ctx)
 
 /* The main pattern length after the special beat buttons have had their
  * say. A forced meter resets the hardware step counter before the stored
- * block ends, so the first 24 (3/4) or 20 (5/4) musical steps are used. */
+ * block ends, so the first 24 (3/4 or 6/8) or 20 (5/4) musical steps are
+ * used. */
 static uint8_t main_steps_for(const struct kr55_sequencer *seq,
                               const struct kr55_pattern *pattern)
 {
@@ -411,7 +410,7 @@ unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte)
 }
 
 /* One measure of a main pattern. A two-bar 4/4 pattern is 32 sixteenths, a
- * two-bar 3/4 pattern 24, and a one-bar 5/4 pattern 20. */
+ * two-bar 3/4 or 6/8 pattern 24, and a one-bar 5/4 pattern 20. */
 static uint8_t measure_steps(const struct kr55_sequencer *seq)
 {
     if (seq->steps == 32u) {

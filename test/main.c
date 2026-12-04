@@ -2766,7 +2766,8 @@ static int command_rhythms(void)
          group++) {
         uint8_t expected;
 
-        if (group == (unsigned int)KRYPTON_GROUP_1_WALTZ) {
+        if ((group == (unsigned int)KRYPTON_GROUP_1_WALTZ) ||
+            (group == (unsigned int)KRYPTON_GROUP_2_BALLAD)) {
             expected = 24u;
         } else if (group == (unsigned int)KRYPTON_GROUP_3_5_4) {
             expected = 20u;
@@ -2819,8 +2820,15 @@ static int command_rhythms(void)
         const struct kr55_pattern *intro =
             kr55_pattern_intro((uint8_t)group);
         const struct kr55_pattern *fill = kr55_pattern_fill((uint8_t)group);
-        uint8_t expected =
-            (group == (unsigned int)KRYPTON_GROUP_3_5_4) ? 20u : 16u;
+        uint8_t expected;
+
+        if (group == (unsigned int)KRYPTON_GROUP_3_5_4) {
+            expected = 20u;
+        } else if (group == (unsigned int)KRYPTON_GROUP_2_BALLAD) {
+            expected = 12u;
+        } else {
+            expected = 16u;
+        }
         unsigned int step;
         int intro_hits = 0;
         int fill_hits = 0;
@@ -2892,7 +2900,6 @@ static int command_panel(void)
     struct kr55_context_s *ctx = context_new();
     uint16_t all_buttons = (uint16_t)((1u << KRYPTON_RHYTHM_GROUP_COUNT) - 1u);
     uint32_t rumba_whole;
-    uint8_t rumba_steps;
     unsigned int len_even;
     unsigned int len_odd;
 
@@ -2972,7 +2979,7 @@ static int command_panel(void)
         ok("the beat priority puts 5/4 ahead of Ballad and Waltz");
     }
 
-    /* A plain group keeps its stored length; Ballad alone is 4/4, not 3/4. */
+    /* A plain group keeps its stored length. */
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3,
                         (uint8_t)KRYPTON_VARIATION_A);
     if ((ctx->sequencer.meter != (uint8_t)KR55_METER_PATTERN) ||
@@ -2982,32 +2989,29 @@ static int command_panel(void)
         ok("a plain group keeps its stored length");
     }
 
+    /* Ballad alone is a 6/8 figure on the same 24-step window as 3/4. */
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_2_BALLAD,
                         (uint8_t)KRYPTON_VARIATION_A);
-    if ((ctx->sequencer.meter != (uint8_t)KR55_METER_PATTERN) ||
-        (ctx->sequencer.steps != 32u)) {
-        fail("Ballad alone was changed to triple time");
+    if (ctx->sequencer.steps != 24u) {
+        fail("Ballad alone lost its 6/8 24-step window");
     } else {
-        ok("Ballad alone stays in its stored 4/4 metre");
+        ok("Ballad alone keeps its stored 6/8 window");
     }
 
-    /* Ballad plays at half tempo: its straight step is twice as long. */
+    /* Every group shares the panel step clock; Ballad does not slow it down. */
     kr55_pattern_set_tempo(ctx, KR55_DEFAULT_TEMPO_Q16);
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
                         (uint8_t)KRYPTON_VARIATION_B);
     rumba_whole = ctx->sequencer.step_whole;
-    rumba_steps = ctx->sequencer.steps;
+    if (rumba_whole == 0u) {
+        fail("the Rumba step period was not initialised");
+    }
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_2_BALLAD,
                         (uint8_t)KRYPTON_VARIATION_A);
-    if ((rumba_whole == 0u) ||
-        (ctx->sequencer.step_whole < (2u * rumba_whole - 1u)) ||
-        (ctx->sequencer.step_whole > (2u * rumba_whole + 1u))) {
-        fail("Ballad did not halve the tempo");
+    if (ctx->sequencer.step_whole != rumba_whole) {
+        fail("Ballad changed the panel step clock");
     } else {
-        ok("Ballad halves the tempo");
-    }
-    if (rumba_steps != 32u) {
-        fail("the Rumba pattern length changed unexpectedly");
+        ok("Ballad keeps the panel step clock");
     }
 
     /* Tempo limits are the panel's 38..380 BPM. */
@@ -4021,7 +4025,7 @@ static void usage(const char *program)
            "                     render intro, normal Rumba and a fill-in\n"
            "                     (default: build/rumba-intro-fill.wav)\n"
            "  --panel            verify the panel priority, beat and swing\n"
-           "                     rules, the Ballad tempo and the tempo range\n"
+           "                     rules, the step clock and the tempo range\n"
            "  --rhythms          check every main rhythm and intro/fill-in table\n"
            "  --api              exercise every public entry point, the MIDI\n"
            "                     note map, range clamping, reset-to-default\n"

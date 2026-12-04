@@ -633,7 +633,7 @@ enum kr55_sequencer_mode {
 /* The beat forced by the special panel buttons. PATTERN follows the selected
  * group's stored length. TRIPLE resets the main pattern after 24 steps and
  * FIVE_FOUR after 20, which is how the hardware's early step-counter reset
- * produces 3/4 and 5/4 from a full 32-step block. */
+ * produces 3/4 (and the 6/8 Ballad window) and 5/4 from a full 32-step block. */
 enum kr55_meter {
     KR55_METER_PATTERN = 0,
     KR55_METER_TRIPLE,

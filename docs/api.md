@@ -202,8 +202,8 @@ void krypton_set_swing_mode(krypton_context ctx, krypton_swing_mode mode);
 Tempo is a whole BPM value plus a Q16 fraction of one BPM
 (`frac_q16 = 0.25 BPM` is 16384). The panel range 38..380 BPM is a hard
 clamp. The step clock is an exact whole-plus-fraction sample period, so
-fractional tempos do not drift. `KRYPTON_GROUP_2_BALLAD` plays at half its
-panel tempo, as the hardware does.
+fractional tempos do not drift. The tempo sets one step clock for every
+rhythm group; the meter changes the measure length, not the clock.
 
 Swing is a Q16 amount from 0 (straight sixteenths) to 65536, the maximum
 feel: a 2:1 long-short pair, the off-beat sixteenth delayed by one third of a

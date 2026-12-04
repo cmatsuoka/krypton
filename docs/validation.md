@@ -351,9 +351,9 @@ library does not fire; `compared` is their sum plus `match`, so
 | 1. Waltz | 24 | 12 | 12 | 0 | 0 | 100.0% |
 | 1. Jazz Waltz | 24 | 15 | 15 | 0 | 0 | 100.0% |
 | 1. Rock Waltz | 24 | 20 | 20 | 0 | 0 | 100.0% |
-| 2. Ballad 1 | 32 | 19 | 19 | 0 | 0 | 100.0% |
-| 2. Ballad 2 | 32 | 19 | 19 | 0 | 0 | 100.0% |
-| 2. Ballad 3 | 32 | 18 | 18 | 0 | 0 | 100.0% |
+| 2. Ballad 1 | 24 | 18 | 18 | 0 | 0 | 100.0% |
+| 2. Ballad 2 | 24 | 19 | 19 | 0 | 0 | 100.0% |
+| 2. Ballad 3 | 24 | 19 | 19 | 0 | 0 | 100.0% |
 | 3. 5/4 Beat 1 | 20 | 11 | 11 | 0 | 0 | 100.0% |
 | 3. 5/4 Beat 2 | 20 | 31 | 31 | 0 | 0 | 100.0% |
 | 3. 5/4 Beat 3 | 20 | 23 | 23 | 0 | 0 | 100.0% |
@@ -402,7 +402,7 @@ library does not fire; `compared` is their sum plus `match`, so
 | Group | Rhythm family | Steps | Intro compared / match | Fill-in compared / match | Accuracy |
 |---|---|---|---:|---:|---:|
 | 1 | Waltz | 16 | 12 / 12 | 13 / 13 | 100.0% |
-| 2 | Ballad | 16 | 20 / 20 | 20 / 20 | 100.0% |
+| 2 | Ballad | 12 | 20 / 20 | 20 / 20 | 100.0% |
 | 3 | 5/4 Beat | 20 | 32 / 32 | 32 / 32 | 100.0% |
 | 4 | Mambo/Rumba/Beguine | 16 | 33 / 33 | 19 / 19 | 100.0% |
 | 5 | Pops group | 16 | 14 / 14 | 16 / 16 | 100.0% |
@@ -422,12 +422,13 @@ library does not fire; `compared` is their sum plus `match`, so
 
 Every library pattern was also matched byte for byte against the
 mask-ROM image. A main pattern occupies one of its group's three
-32-byte variation blocks in banks 3, 2 and 1. A 3/4 bar uses 12 of
-the 16 steps in each physical ROM bar and skips addresses 23-20 and
-7-4, so a 3/4 pattern is read in the order 31-24, 19-16, 15-12,
-11-8, 3-0; 5/4 blocks use addresses 12-31. The intro and
+32-byte variation blocks in banks 3, 2 and 1. A 3/4 or 6/8 bar uses
+12 of the 16 steps in each physical ROM bar and skips addresses
+23-20 and 7-4, so those patterns are read in the order 31-24, 19-16,
+15-12, 11-8, 3-0; 5/4 blocks use addresses 12-31. The intro and
 fill-in come from the lower and upper halves of bank 0 respectively
-(the 5/4 group uses the whole 20-step bank-0 window for both). Each
+(the 5/4 group uses the whole 20-step bank-0 window for both, and the
+6/8 Ballad uses the same 12-step triple window as its main pattern). Each
 pattern is stored in the library in the chart's A/B/C order, which is
 the order the validation compares. All 48 main patterns, 16 intros and
 16 fill-ins are found in the image with no differences, which confirms
@@ -437,12 +438,13 @@ the chart transcription as well as the library table.
 
 Across the 48 main rhythms, **1558 of 1558 compared hits match**:
 no extra or missing hits, and every A/B/C variation agrees with the
-chart. The 3/4 patterns use 24 steps and the 5/4 patterns 20; all
-other main patterns use the full two-bar 32-step grid.
+chart. The 3/4 and 6/8 patterns use 24 steps and the 5/4 patterns 20;
+all other main patterns use the full two-bar 32-step grid.
 
 Across the 16 intros and 16 fill-ins, **629 of 629 compared hits
-match**. The 5/4 group uses one 20-step figure for both, as the chart
-notes, so its intro and fill-in rows are identical.
+match**. The 6/8 Ballad intros and fill-ins use the same 12-step window
+as its main pattern. The 5/4 group uses one 20-step figure for both, as the
+chart notes, so its intro and fill-in rows are identical.
 
 The byte-for-byte ROM match confirms both the chart transcription and the
 library table independently of the step-by-step comparison.
@@ -456,7 +458,8 @@ chart:
   the rightmost button);
 - Waltz/Ballad combined with another group force triple time and 5/4 forces
   five-four, with `5/4` ahead of Ballad and Waltz when several are held;
-- Ballad alone keeps its stored 4/4 pattern but doubles the step period;
+- Ballad alone keeps its stored 6/8 pattern, uses the 24-step window and the
+  panel step period;
 - the tempo clamps at 38 and 380 BPM;
 - `SWING ONLY` leaves a non-swing group straight, `ALL RHYTHMS` swings it, and
   the Swing group always swings; holding Swing with a group to its right
