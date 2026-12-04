@@ -115,9 +115,21 @@ General MIDI percussion set and **pinned here**:
 The same numbers are the `KRYPTON_NOTE_*` macros in the header, so a host can
 refer to the map without literals. Notes outside the map are ignored.
 
-The mapped open-hat note cuts a ringing open hat when the closed-hat note
-follows it, mirroring the hardware flip-flop — and the sequencer's closed-hat
-steps do the same.
+Both trigger entry points apply the hardware's voice-sharing rules, so a host
+cannot make the machine play voices it cannot. The two Bridged-T channels each
+carry one conga or one tom, and one select line puts both channels in conga or
+tom mode: a bass tom releases a low conga and a low conga releases a bass tom;
+the high conga and tom tom do the same; and an instrument in one mode releases
+both instruments of the other mode. Low conga + high conga and bass tom + tom
+tom remain legal because they are the two separate channels in the same mode.
+The hats each have their own VCA off the shared Ring1 source and one summed
+output stage, so hats fired together ring as one accent — that is how the
+factory steps that decode both hats play, and their charts transcribe both
+hits. The one cross-voice path on the board is the open hat's flip-flop: a
+later closed hit releases a ringing open hat through its short fade, while an
+open hit never interrupts a closed hat's own decay. The decoded congas and
+toms never fire against each other. The gating matters for host triggers and
+for tails that outlive a step or a pattern change.
 
 **Velocity** is accepted and discarded on both entry points. Any value
 triggers identically; `velocity = 0` is reserved for the gated voices if any

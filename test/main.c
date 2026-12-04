@@ -3562,15 +3562,146 @@ static int command_api(void)
         ok("unmapped MIDI notes trigger nothing");
     }
 
-    /* The manual triggers: every voice keys off, out-of-range is ignored. */
+    /* The manual triggers: every voice keys off in isolation, and an
+     * out-of-range instrument is ignored. */
     for (v = 0u; v < (unsigned int)KRYPTON_INSTR_COUNT; v++) {
+        krypton_reset(ctx);
         krypton_trigger(ctx, (krypton_instr)v, 127u);
         if (internal->voices[v].active == 0u) {
             failf("krypton_trigger() did not key voice %u", v);
         }
     }
     if (failures == before) {
-        ok("krypton_trigger() keys every voice");
+        ok("krypton_trigger() keys every voice in isolation");
+    }
+
+    /* Instruments on one hardware channel must not ring together. The congas
+     * and toms share the two Bridged-T channels and the c mode line; the hats
+     * share one VCA. */
+    {
+        int shared_before = failures;
+
+        krypton_reset(ctx);
+        krypton_trigger(ctx, KRYPTON_INSTR_LOW_CONGA, 127u);
+        krypton_trigger(ctx, KRYPTON_INSTR_BASS_TOM, 127u);
+        if ((internal->voices[KRYPTON_INSTR_LOW_CONGA].active != 0u) ||
+            (internal->voices[KRYPTON_INSTR_BASS_TOM].active == 0u)) {
+            fail("a bass tom did not release the low conga");
+        }
+
+        krypton_reset(ctx);
+        krypton_trigger(ctx, KRYPTON_INSTR_BASS_TOM, 127u);
+        krypton_trigger(ctx, KRYPTON_INSTR_LOW_CONGA, 127u);
+        if ((internal->voices[KRYPTON_INSTR_BASS_TOM].active != 0u) ||
+            (internal->voices[KRYPTON_INSTR_LOW_CONGA].active == 0u)) {
+            fail("a low conga did not release the bass tom");
+        }
+
+        krypton_reset(ctx);
+        krypton_trigger(ctx, KRYPTON_INSTR_HIGH_CONGA, 127u);
+        krypton_trigger(ctx, KRYPTON_INSTR_TOM_TOM, 127u);
+        if ((internal->voices[KRYPTON_INSTR_HIGH_CONGA].active != 0u) ||
+            (internal->voices[KRYPTON_INSTR_TOM_TOM].active == 0u)) {
+            fail("a tom tom did not release the high conga");
+        }
+
+        krypton_reset(ctx);
+        krypton_trigger(ctx, KRYPTON_INSTR_TOM_TOM, 127u);
+        krypton_trigger(ctx, KRYPTON_INSTR_HIGH_CONGA, 127u);
+        if ((internal->voices[KRYPTON_INSTR_TOM_TOM].active != 0u) ||
+            (internal->voices[KRYPTON_INSTR_HIGH_CONGA].active == 0u)) {
+            fail("a high conga did not release the tom tom");
+        }
+
+        /* Conga mode and tom mode are exclusive, but the two channels within
+         * one mode are independent. */
+        krypton_reset(ctx);
+        krypton_trigger(ctx, KRYPTON_INSTR_LOW_CONGA, 127u);
+        krypton_trigger(ctx, KRYPTON_INSTR_TOM_TOM, 127u);
+        if ((internal->voices[KRYPTON_INSTR_LOW_CONGA].active != 0u) ||
+            (internal->voices[KRYPTON_INSTR_TOM_TOM].active == 0u)) {
+            fail("a tom tom did not release the low conga");
+        }
+
+        krypton_reset(ctx);
+        krypton_trigger(ctx, KRYPTON_INSTR_HIGH_CONGA, 127u);
+        krypton_trigger(ctx, KRYPTON_INSTR_BASS_TOM, 127u);
+        if ((internal->voices[KRYPTON_INSTR_HIGH_CONGA].active != 0u) ||
+            (internal->voices[KRYPTON_INSTR_BASS_TOM].active == 0u)) {
+            fail("a bass tom did not release the high conga");
+        }
+
+        krypton_reset(ctx);
+        krypton_trigger(ctx, KRYPTON_INSTR_LOW_CONGA, 127u);
+        krypton_trigger(ctx, KRYPTON_INSTR_HIGH_CONGA, 127u);
+        if ((internal->voices[KRYPTON_INSTR_LOW_CONGA].active == 0u) ||
+            (internal->voices[KRYPTON_INSTR_HIGH_CONGA].active == 0u)) {
+            fail("the two congas were not allowed to ring together");
+        }
+
+        krypton_reset(ctx);
+        krypton_trigger(ctx, KRYPTON_INSTR_BASS_TOM, 127u);
+        krypton_trigger(ctx, KRYPTON_INSTR_TOM_TOM, 127u);
+        if ((internal->voices[KRYPTON_INSTR_BASS_TOM].active == 0u) ||
+            (internal->voices[KRYPTON_INSTR_TOM_TOM].active == 0u)) {
+            fail("the two toms were not allowed to ring together");
+        }
+
+        if (failures == shared_before) {
+            ok("cross-mode triggers release the other mode, "
+               "same-mode pairs ring together");
+        }
+
+        /* The hats each have their own VCA off the shared Ring1 source and
+         * one summed output stage: hats fired together ring as one accent, an
+         * open hit leaves a closed hat's own decay alone, and only a closed
+         * hit releases the open hat's flip-flop. The tail cases render a few
+         * frames first so the hat under test is a real tail and not a
+         * coincident hit. */
+        {
+            int hats_before = failures;
+            int16_t tail_frames[128u];
+
+            krypton_reset(ctx);
+            krypton_trigger(ctx, KRYPTON_INSTR_CLOSED_HAT, 127u);
+            krypton_trigger(ctx, KRYPTON_INSTR_OPEN_HAT, 127u);
+            if ((internal->voices[KRYPTON_INSTR_CLOSED_HAT].active == 0u) ||
+                (internal->voices[KRYPTON_INSTR_OPEN_HAT].active == 0u) ||
+                (internal->voices[KRYPTON_INSTR_OPEN_HAT].cutting != 0u)) {
+                fail("coincident hats did not ring together");
+            }
+
+            krypton_reset(ctx);
+            krypton_trigger(ctx, KRYPTON_INSTR_OPEN_HAT, 127u);
+            krypton_trigger(ctx, KRYPTON_INSTR_CLOSED_HAT, 127u);
+            if ((internal->voices[KRYPTON_INSTR_CLOSED_HAT].active == 0u) ||
+                (internal->voices[KRYPTON_INSTR_OPEN_HAT].active == 0u) ||
+                (internal->voices[KRYPTON_INSTR_OPEN_HAT].cutting != 0u)) {
+                fail("coincident hats did not ring together");
+            }
+
+            krypton_reset(ctx);
+            krypton_trigger(ctx, KRYPTON_INSTR_CLOSED_HAT, 127u);
+            krypton_process(ctx, tail_frames, 64u);
+            krypton_trigger(ctx, KRYPTON_INSTR_OPEN_HAT, 127u);
+            if ((internal->voices[KRYPTON_INSTR_CLOSED_HAT].active == 0u) ||
+                (internal->voices[KRYPTON_INSTR_OPEN_HAT].active == 0u)) {
+                fail("an open hit interrupted the closed hat's decay");
+            }
+
+            krypton_reset(ctx);
+            krypton_trigger(ctx, KRYPTON_INSTR_OPEN_HAT, 127u);
+            krypton_process(ctx, tail_frames, 64u);
+            krypton_trigger(ctx, KRYPTON_INSTR_CLOSED_HAT, 127u);
+            if ((internal->voices[KRYPTON_INSTR_CLOSED_HAT].active == 0u) ||
+                (internal->voices[KRYPTON_INSTR_OPEN_HAT].cutting == 0u)) {
+                fail("a closed hit did not release the open hat's tail");
+            }
+
+            if (failures == hats_before) {
+                ok("coincident hats ring together, a closed hit releases the open tail");
+            }
+        }
     }
     krypton_reset(ctx);
 

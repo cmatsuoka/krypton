@@ -384,6 +384,7 @@ struct kr55_voice {
     uint8_t instr;          /* krypton_instr */
     uint8_t engine;         /* enum kr55_engine */
     uint8_t active;
+    uint8_t rendered;       /* 1 once the voice rendered a sample since its trigger */
     uint8_t group;          /* panel volume group, fixed per instrument */
 
     /* Body voices: the swept sine oscillator and its two-stage envelope. */
@@ -666,8 +667,14 @@ void kr55_pattern_set_swing_mode(struct kr55_context_s *ctx, uint8_t mode);
 /* Advance the clock by one sample. Returns non-zero when a step fired. */
 uint8_t kr55_pattern_tick(struct kr55_context_s *ctx);
 
-/* Trigger an instrument with the panel's cross-voice rules (a closed hat cuts
- * a ringing open hat). Shared by the manual trigger and the sequencer. */
+/* Trigger an instrument with the panel's cross-voice rules. The shared
+ * conga/tom channels cannot ring together: congas and toms are alternate modes
+ * of the same two channels, so a trigger on either side releases the other
+ * mode, while low conga + high conga and bass tom + tom tom remain legal. The
+ * hats each have their own VCA off the shared Ring1 source and one summed
+ * output stage, so hats fired in the same frame ring together; the one
+ * cross-voice path is the open hat's flip-flop, released by a later closed
+ * hit. Shared by the manual trigger and the sequencer. */
 void kr55_trigger(struct kr55_context_s *ctx, krypton_instr instr);
 
 /* One context. The shared buses, the twelve voices, the panel mixer and the

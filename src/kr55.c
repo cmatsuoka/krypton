@@ -354,18 +354,68 @@ void krypton_process(krypton_context handle, int16_t *stereo_out, size_t frames)
     }
 }
 
+static void stop_voice(struct kr55_context_s *ctx, krypton_instr instr)
+{
+    ctx->voices[instr].active = 0;
+}
+
+/* True for an instrument keyed off in an earlier frame and still ringing.
+ * Voices triggered in the current frame have not rendered a sample yet. */
+static int is_tail(struct kr55_context_s *ctx, krypton_instr instr)
+{
+    const struct kr55_voice *voice = &ctx->voices[instr];
+
+    return (voice->active != 0u) && (voice->rendered != 0u);
+}
+
+static int is_conga(krypton_instr instr)
+{
+    return (instr == KRYPTON_INSTR_LOW_CONGA) ||
+           (instr == KRYPTON_INSTR_HIGH_CONGA);
+}
+
+static int is_tom(krypton_instr instr)
+{
+    return (instr == KRYPTON_INSTR_BASS_TOM) ||
+           (instr == KRYPTON_INSTR_TOM_TOM);
+}
+
 void kr55_trigger(struct kr55_context_s *ctx, krypton_instr instr)
 {
     if ((ctx == 0) || ((int)instr < 0) || (instr >= KRYPTON_INSTR_COUNT)) {
         return;
     }
 
+    /* The two tom/conga channels are switched by one shared c line, so the
+     * machine is either in conga mode or in tom mode for both channels. A new
+     * trigger on either side releases the other mode, and the low/high pairs
+     * share their Bridged-T, so no two instruments on one channel can ring
+     * together. Bass tom + tom tom and low conga + high conga stay legal: they
+     * are the two separate channels in the same mode. */
+    if (is_conga(instr)) {
+        stop_voice(ctx, KRYPTON_INSTR_BASS_TOM);
+        stop_voice(ctx, KRYPTON_INSTR_TOM_TOM);
+    } else if (is_tom(instr)) {
+        stop_voice(ctx, KRYPTON_INSTR_LOW_CONGA);
+        stop_voice(ctx, KRYPTON_INSTR_HIGH_CONGA);
+    }
+    /* The hats need no release here: the board gives each hat its own dual-PNP
+     * VCA off the shared Ring1 bus and sums both into one output stage, so
+     * hats fired together ring as one accent. The factory patterns decode both
+     * hats on some steps and their charts transcribe both hits. Nothing on the
+     * board feeds back into a closed hat's own envelope, so an open hit never
+     * interrupts a closed hat's decay. */
+
     kr55_voice_trigger(&ctx->voices[instr]);
 
-    /* The hats' flip-flop is a cross-voice interaction: a closed hit releases
-     * a still-ringing open hat. */
+    /* The hats' one cross-voice path is the open hat's flip-flop: the closed
+     * hit's reset line releases a still-ringing open hat. The reset pulse is
+     * shaped short while the open hat's set pulse from HH2 is long, so a
+     * closed hit fired on the same frame as the open hat leaves it ringing. */
     if (instr == KRYPTON_INSTR_CLOSED_HAT) {
-        kr55_voice_cut_open_hat(&ctx->voices[KRYPTON_INSTR_OPEN_HAT]);
+        if (is_tail(ctx, KRYPTON_INSTR_OPEN_HAT)) {
+            kr55_voice_cut_open_hat(&ctx->voices[KRYPTON_INSTR_OPEN_HAT]);
+        }
     }
 }
 

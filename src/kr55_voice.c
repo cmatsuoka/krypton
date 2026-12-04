@@ -606,6 +606,8 @@ void kr55_voice_trigger(struct kr55_voice *voice)
         return;
     }
 
+    voice->rendered = 0u;
+
     switch (voice->engine) {
     case KR55_ENGINE_KICK:
         voice->active = 1;
@@ -729,6 +731,8 @@ int32_t kr55_voice_process(struct kr55_voice *voice,
         voice->active = 0;
         return 0;
     }
+
+    voice->rendered = 1u;
 
     /* The fixed per-voice trim keeps the hardware's resistor-weighted summing
      * balance; unity is the identity, so skip the multiply for it. */
