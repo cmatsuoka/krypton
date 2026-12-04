@@ -24,7 +24,7 @@
   independent check on the owner's-manual rhythm chart: the decoded steps
   reproduce the group ordering implied by the `a`/`b`/`c` diode matrix and
   confirm the 48 main rhythm patterns. The decoding scheme and group mapping are
-  summarised in `docs/rhythms.md`.
+  summarized in `docs/rhythms.md`.
 
 ## Service manuals and schematics
 

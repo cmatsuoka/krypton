@@ -14,6 +14,12 @@ The reference measurements and the render use the same definitions on both
 sides. Nothing is peak-normalized for the envelope or spectral distances except
 where explicitly stated.
 
+The reference one-shots are recordings of a physical unit, so they can carry
+capture artifacts: line noise and mains hum, analog hiss, room or converter
+noise, and occasional DC or amplitude pedestals. These are not instrument
+content. Where a measured difference is attributable to them, it is called out
+as a capture artifact rather than chased in the model.
+
 ## Instrument sounds
 
 ### Scenario
@@ -39,8 +45,10 @@ where explicitly stated.
   40 Hz to 16 kHz, over the first 0.5 s from the onset. The distance is the L1
   distance between the band vectors (0 = identical spectral shape, 2 =
   disjoint).
-- **T20 / T40**: time after the envelope peak to fall 20 dB / 40 dB, measured
-  with a 2 ms RMS envelope. This is the definition used by the sound model.
+- **T20 / T40**: time from the onset to fall 20 dB / 40 dB, measured with an
+  RMS envelope. The window is 5 ms for the bass drum, 2 ms for the other
+  sustained voices, and 1 ms for the rimshot and claves, matching the
+  `krypton_test --instruments` checks.
 - **Audible end**: the last sample above −70 dB relative to the envelope peak.
 - **Centroid (50 ms)**: energy centroid over the first 50 ms from the onset,
   measured from 40 Hz to 16 kHz.
@@ -59,19 +67,23 @@ where explicitly stated.
 
 | Voice | Peak/centroid (Hz) sample / lib | T20 ms sample / lib | T40 ms sample / lib | Audible end ms sample / lib | Env dB | Spec L1 |
 |---|---:|---:|---:|---:|---:|---:|
-| Bass drum | 54 / 54 (peak) | 50 / 42 | 166 / 162 | 365 / 391 | 1.58 | 0.070 |
-| Snare | 1349 / 1611 (centroid) | 76 / 75 | 126 / 129 | 210 / 211 | 2.92 | 0.302 |
+| Bass drum | 54 / 54 (peak) | 124 / 104 | 239 / 224 | 364 / 394 | 1.58 | 0.070 |
+| Snare | 1349 / 1611 (centroid) | 76 / 75 | 126 / 129 | 210 / 211 | 3.59 | 0.302 |
+| Low conga | 192 / 190 (centroid) | 106 / 99 | 226 / 205 | 333 / 373 | 2.89 | 0.096 |
 | Cowbell | 3721 / 3684 (centroid) | 82 / 81 | 150 / 137 | 202 / 215 | 3.05 | 0.082 |
-| Rimshot | 553 / 520 (centroid) | 12 / 12 | 20 / 20 | 33 / 33 | 0.87 | 0.044 |
+| Rimshot | 553 / 520 (centroid) | 12 / 12 | 20 / 20 | 33 / 34 | 0.87 | 0.044 |
 | Claves | 2484 / 2456 (centroid) | 8 / 8 | 10 / 11 | 17 / 16 | 0.86 | 0.004 |
-| Cymbal | — | 156 / 152 | 457 / 501 | 1056 / 1137 | 3.64 | 0.186 |
-| Closed hat | — | 62 / 61 | 94 / 85 | 106 / 99 | 1.27 | 0.278 |
+| Cymbal | — | 150 / 151 | 451 / 500 | 1057 / 1157 | 3.68 | 0.186 |
+| Closed hat | — | 60 / 61 | 92 / 85 | 107 / 99 | 1.27 | 0.278 |
 | Open hat | — | 225 / 239 | 275 / 277 | 303 / 321 | 1.19 | 0.297 |
-| Tom (bass) | 194 / 163 (centroid) | 158 / 147 | 342 / 331 | 464 / 466 | 0.88 | 0.072 |
-| High conga | 192 / 191 (centroid) | 108 / 107 | 231 / 231 | 281 / 281 | 1.12 | 0.009 |
+| Tom (bass) | 194 / 163 (centroid) | 157 / 151 | 341 / 345 | 462 / 466 | 0.92 | 0.072 |
+| High conga | 192 / 191 (centroid) | 108 / 107 | 231 / 231 | 281 / 283 | 1.12 | 0.009 |
 | Tom-tom | 592 / 494 (centroid) | 44 / 117 | 351 / 299 | 710 / 726 | 3.27 | 0.768 |
 
-The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz. The snare,
+The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz; its T20/T40 use
+the 5 ms envelope described above. The library T20, T40 and audible-end values
+are the current `krypton_test --instruments` output; Env dB and Spec L1 come
+from the reference analysis. The snare,
 cowbell, rimshot, claves and tom are broadband/multi-tone voices, so their
 centroid is the meaningful figure rather than a single noise peak. The metallic
 rows carry the full six-frequency metallic grid
@@ -101,10 +113,10 @@ capture's trim sets T40.
 | Band | Sample | Library |
 |---|---:|---:|
 | 0–200 Hz | 2.9 % | 0.6 % |
-| 200–800 Hz | 59.0 % | 61.4 % |
-| 800 Hz–3 kHz | 10.9 % | 9.5 % |
-| 3–8 kHz | 19.8 % | 20.1 % |
-| 8–22 kHz | 7.4 % | 8.4 % |
+| 200–800 Hz | 59.0 % | 62.1 % |
+| 800 Hz–3 kHz | 10.9 % | 9.4 % |
+| 3–8 kHz | 19.8 % | 19.6 % |
+| 8–22 kHz | 7.4 % | 8.2 % |
 
 The body/rattle balance and the 3–8 kHz region agree closely. The remaining
 differences are the reference's low-frequency pedestal and a small excess of
@@ -200,32 +212,32 @@ channels. `krypton_test --hats` checks the closed/open interaction.
 
 - **Bass drum**: both sides are dominated by the 54–60 Hz body. The library's
   spectral distance is 0.070 and the centroid matches (56 Hz over the first
-  50 ms). The rendered tail is slightly longer at the −70 dB point (391 vs
-  365 ms), the only material envelope difference.
+  50 ms). The rendered tail is slightly longer at the −70 dB point (394 vs
+  364 ms), the only material envelope difference.
 - **Snare body**: the tuned body sits at the expected 248 → 237 Hz. The
-  200–800 Hz share (the body) is within two points of the sample, and the
-  800 Hz–3 kHz share differs by 1.4 points.
-- **Snare rattle**: the 3–8 kHz share matches (20.1 % vs 19.8 %). The reference
+  200–800 Hz share (the body) is about three points above the sample, and the
+  800 Hz–3 kHz share differs by 1.5 points.
+- **Snare rattle**: the 3–8 kHz share matches (19.8 % vs 19.6 %). The reference
   noise plateau lasts through about 70 ms and then accelerates; the render
   reproduces both the plateau and the measured T20/T40 (75/129 ms against
   76/126 ms).
 - **Snare low band**: the sample carries about 2.9 % of its energy below 200 Hz,
   most of it in the last ~60 ms where the waveform becomes a small positive DC
   pedestal. The library has 0.6 %; this is recorded as a known delta.
-- **Snare air band**: the library has 8.4 % above 8 kHz against the sample's
+- **Snare air band**: the library has 8.2 % above 8 kHz against the sample's
   7.4 %, a small excess in the noise edge.
 - **Cowbell**: the 716/3826 Hz fundamentals, the 3110/4542 Hz sum and
   difference and the 2148/11480 Hz third harmonics are present. The
   1/3-octave L1 is 0.082 and the centroid is close (3684 vs 3721 Hz). T20
-  matches (81 vs 82 ms); T40 is shorter and the audible end longer than the
+  matches (82 ms on both); T40 is shorter and the audible end longer than the
   capture (137/215 vs 150/202 ms), because the reference's T20→T40 segment is
   slower and its final drop steeper than the render's release shape.
 - **Rimshot**: the 484 Hz body, the clipped 1452/2420/3388 Hz odd harmonics
   and the low-level high-frequency metallic tail are present. The spectral L1 is
   0.044 and the centroid is close (520 vs 553 Hz). T20/T40 and the audible end
-  all match (12/20/33 ms). The remaining delta is a slightly low 3–8 kHz and
-  air share; the capture's ≈2.5 % flat fifth/seventh partials are a recorded
-  difference.
+  match within 2 ms (12/20/34 ms against 12/20/33 ms). The remaining delta is a
+  slightly low 3–8 kHz and air share; the capture's ≈2.5 % flat fifth/seventh
+  partials are a recorded difference.
 - **Claves**: the 2450 Hz line and its small 7350 Hz third harmonic match
   closely; the spectral L1 is 0.004 and the centroid differs by only 28 Hz.
   T20/T40 are 8/11 ms against 8/10 ms and the end is 16 vs 17 ms.
@@ -233,13 +245,13 @@ channels. `krypton_test --hats` checks the closed/open interaction.
   and the 17485 Hz sum are intact. The 1/3-octave L1 is 0.186. Over the reference
   window the octave bands are 0.0/0.0/0.1/1.6/98.3 % against
   0.0/0.0/0.1/4.3/95.6 %, so the 3–8 kHz share is lower and the air band
-  higher. T20/T40/end are 152/501/1137 ms against 156/457/1056 ms. The
+  higher. T20/T40/end are 151/500/1157 ms against 150/451/1057 ms. The
   2.5–6 kHz noise density matches the capture
   (200–800 Hz RMS 0.00129 vs 0.00119; 800 Hz–2 kHz 0.00171 vs 0.00161); the
-  audible end is about 80 ms longer.
+  audible end is about 100 ms longer.
 - **Closed hat**: the grid and the high flatness match the capture closely.
   Octave bands are 0.0/0.0/0.1/5.5/94.4 % against 0.0/0.0/0.1/5.2/94.7 %.
-  T20/T40/end are 61/85/99 ms against 62/94/106 ms. The 1/3-octave L1 is 0.278
+  T20/T40/end are 61/85/99 ms against 60/92/107 ms. The 1/3-octave L1 is 0.278
   and the 10 ms envelope distance 1.27 dB.
 - **Open hat**: the sustained plateau and dense texture match the capture.
   Octave bands are 0.0/0.0/0.1/5.4/94.5 % against 0.0/0.0/0.1/4.7/95.2 %.
@@ -253,7 +265,8 @@ channels. `krypton_test --hats` checks the closed/open interaction.
   173 to 166 Hz, with essentially no energy above 800 Hz. The 1/3-octave L1 is
   0.009 and the 10 ms envelope distance 1.12 dB. The capture has a short
   mid/high onset click; the render's brighter attack brings the 50 ms centroid
-  to 191 Hz against 192 Hz (0.5 %) while T20/T40/end agree (107/231/281 ms).
+  to 191 Hz against 192 Hz (0.5 %) while T20/T40/end agree (107/231/283 ms
+  against 108/231/281 ms).
 - **Tom-tom**: the capture's energy sits almost entirely below 800 Hz
   (24.8/75.0/0.2 % in 0–200 / 200–800 / 800 Hz–3 kHz); the render is
   27.6/72.1/0.2 %. The >1 kHz share is 0.470 % against 0.454 %, and the
@@ -261,38 +274,30 @@ channels. `krypton_test --hats` checks the closed/open interaction.
   the capture's bright broadband click and two-mode ring, not a single low
   tone.
 
-### Circuit fidelity
+### Spectrograms
 
-The engines are calibrated against the reference one-shots rather than built
-component-for-component. Where the service sheet gives the generator, the model
-follows it; where a literal analog stage would be costly or would match the
-capture less well, a behavioural equivalent was chosen. The full production is
-described in `docs/instruments.md`; the table records the fidelity decision for
-each voice.
+The [full instrument comparison sheet](all_instruments.png) shows each voice as
+a row: the reference one-shot on the left and libkrypton render on the
+right. Both panels are onset-aligned and peak-normalized, and share a
+per-voice window (the longer audible extent plus 50 ms, capped at 2 s), so only
+spectral shape and time evolution are compared, not absolute level. The
+log-frequency axis runs from 40 Hz to 20 kHz. As in the tables above, the
+reference samples may contain line noise or hum, analog hiss and other capture
+artifacts rather than instrument content.
 
-| Voice | Follows the circuit | Different strategy | Reasoning |
-|---|---|---|---|
-| Bass drum | Asymmetric off-centre-bias clipping (second harmonic and DC offset) | Bridged-T resonance replaced by a swept sine with fitted pitch and decay | The one-shot fixes pitch and decay; the resonant network itself is not simulated |
-| Snare | Pitched body, output even-harmonic shaper, 11 kHz roll-off | Rattle is independently enveloped instead of gated by the body's Bridged-T output, so it lacks the body-pitch gating | Simplifies the voice; the measured spectrum and envelope still match |
-| Congas | Swept body and the conga-only low-passed noise attack/trigger bleed | Switched Bridged-T replaced by a swept sine; noise is the shared red model low-passed | Fits both factory captures; a resonator alternative exists but is unused |
-| Toms | Light diode clipping (third harmonic), bass tom's upper mode, tom-tom's red-noise bed | Bridged-T replaced by a swept sine; tom-tom's ~280–320 Hz modes and fast click are not modeled, and its bend is fitted | A single sine-plus-clip cannot produce the extra modes or click; recorded rather than chased |
-| Cowbell | Ring2 two-pulse dry/XOR mix and high-pass from the sheet | An end-gate fade replaces the natural tail | The exponential sum cannot reproduce the capture's accelerating T40-to-end drop |
-| Cymbal | Ring1 source, two-speed VCA and VCA control feedthrough (beat sidebands) | Bridged-T body replaced by HP/LP/air-shelf filters; linear VCA; additive red-noise wash not in the circuit | A circuit-derived nonlinear VCA improves the late body, but a literal schematic read matches the capture less well; the wash fits the recorded noise floor |
-| Hi-hats | Ring1 through the ~10 kHz Bridged-T band-pass, flip-flop hold, closed-hit cut | End gate accelerates the far-too-long decay | Bounds T40 and duration to the capture |
-| Rimshot | Fixed body and output clipping diodes (odd harmonics) | Low-level Ring1 bleed added; the circuit has no Ring1 path | Empirical fit to the sample's high-frequency tail |
-| Claves | Fixed pitch and small third harmonic from clipping | Two chained Bridged-T stages and the diode noise corer replaced by one clipped sine plus a gate | Behavioural equivalent for a very short voice |
-| Noise source | — | Reverse-biased transistor junction replaced by xorshift plus two-pole red shaping | Matches the Sallen-Key noise slope; a digital PRNG is cheaper and deterministic |
-| Ring1 / Ring2 | Three XOR comparator pairs, base-junction intermodulation, VR10 noise injection, two-pulse Ring2 mix | — | The metallic sources are the most literal part of the model |
-| Envelopes / VCAs | Two-stage decay shape | Two-stage exponential plus an end gate; the analog envelope and VCAs are not simulated | The gate bounds tails the analog circuit does not accelerate |
+### Circuit model accuracy
 
-Overall the metallic buses are the most faithful: their oscillator pairs,
-XOR comb, junction intermodulation and Ring2 mix come from the KLM-199 sheet.
-The pitched voices are the most approximated: they share a swept-sine body
-where the hardware uses Bridged-T resonators, with pitch and decay fitted to
-the captures. The end gate is a model invention that appears in no circuit; it
-bounds tails the reference was trimmed to. The cymbal is the one voice where a
-more faithful circuit model was investigated but not adopted, because a literal
-schematic simulation matched the reference worse than the calibrated model.
+The circuits are a second reference. The engines are calibrated behavioral
+models rather than component-for-component simulations, so their fidelity is
+uneven: the metallic buses (Ring1/Ring2 XOR pairs, base-junction
+intermodulation and the two-pulse Ring2 mix) follow the KLM-199 sheet most
+literally; the pitched voices share a swept-sine body where the hardware uses
+Bridged-T resonators, with pitch and decay fitted to the captures; the end gate
+is a model invention that bounds tails the analog circuit does not accelerate;
+and the cymbal's more faithful nonlinear VCA was investigated and rejected
+because it matched the capture worse than the calibrated model. The per-voice
+circuit-to-model decisions, their reasoning, and the remaining open deltas are
+in [instruments.md](instruments.md#circuit-fidelity-notes).
 
 ### Instrument discrepancies
 
@@ -306,13 +311,14 @@ schematic simulation matched the reference worse than the calibrated model.
 - **Snare spectral distance**: the snare's 1/3-octave L1 is 0.302. Most of it
   comes from the low-band pedestal and the narrow body line rather than from a
   wrong noise color; the octave-band table and the 3–8 kHz share are close.
-- **Bass-drum tail**: the library's −70 dB point is about 26 ms later than the
-  sample's (391 vs 365 ms), also inside the ±15 % tolerance.
+- **Bass-drum tail**: the library's −70 dB point is about 30 ms later than the
+  sample's (394 vs 364 ms), also inside the ±15 % tolerance.
 - **Cowbell tail shape**: T40 is 13 ms early and the audible end is 13 ms late
   against the reference. The capture's T20→T40 segment is slower and its final
   drop steeper than the render's release shape; the T20, centroid and octave
   bands match.
-- **Rimshot high band**: T20/T40 and the audible end match. The remaining
+- **Rimshot high band**: T20/T40 and the audible end match within 1 ms. The
+  remaining
   difference is spectral: the library's 800 Hz–3 kHz share is slightly low and
   its 3–8 kHz/air share is about 3× lower than the capture, despite the faint
   metallic tail. The low-frequency and harmonic balance match.
@@ -348,54 +354,54 @@ library does not fire; `compared` is their sum plus `match`, so
 
 | Rhythm | Steps | compared | match | extra | missing | accuracy |
 |---|---:|---:|---:|---:|---:|---:|
-| 1. Waltz | 24 | 12 | 12 | 0 | 0 | 100.0% |
-| 1. Jazz Waltz | 24 | 15 | 15 | 0 | 0 | 100.0% |
-| 1. Rock Waltz | 24 | 20 | 20 | 0 | 0 | 100.0% |
-| 2. Ballad 1 | 24 | 18 | 18 | 0 | 0 | 100.0% |
-| 2. Ballad 2 | 24 | 19 | 19 | 0 | 0 | 100.0% |
-| 2. Ballad 3 | 24 | 19 | 19 | 0 | 0 | 100.0% |
-| 3. 5/4 Beat 1 | 20 | 11 | 11 | 0 | 0 | 100.0% |
-| 3. 5/4 Beat 2 | 20 | 31 | 31 | 0 | 0 | 100.0% |
-| 3. 5/4 Beat 3 | 20 | 23 | 23 | 0 | 0 | 100.0% |
-| 4. Mambo | 32 | 43 | 43 | 0 | 0 | 100.0% |
-| 4. Rumba | 32 | 40 | 40 | 0 | 0 | 100.0% |
-| 4. Beguine | 32 | 41 | 41 | 0 | 0 | 100.0% |
-| 5. Pops 1 | 32 | 28 | 28 | 0 | 0 | 100.0% |
-| 5. Pops 2 | 32 | 28 | 28 | 0 | 0 | 100.0% |
-| 5. Pops 3 | 32 | 37 | 37 | 0 | 0 | 100.0% |
-| 6. Rock 4 | 32 | 29 | 29 | 0 | 0 | 100.0% |
-| 6. Rock 5 | 32 | 29 | 29 | 0 | 0 | 100.0% |
-| 6. Rock 6 | 32 | 34 | 34 | 0 | 0 | 100.0% |
-| 7. Rock 10 | 32 | 22 | 22 | 0 | 0 | 100.0% |
-| 7. Rock 11 | 32 | 35 | 35 | 0 | 0 | 100.0% |
-| 7. Rock 12 | 32 | 37 | 37 | 0 | 0 | 100.0% |
-| 8. Disco 4 | 32 | 48 | 48 | 0 | 0 | 100.0% |
-| 8. Disco 5 | 32 | 43 | 43 | 0 | 0 | 100.0% |
-| 8. Disco 6 | 32 | 56 | 56 | 0 | 0 | 100.0% |
-| 9. Fox Trot 1 | 32 | 18 | 18 | 0 | 0 | 100.0% |
-| 9. Shuffle 2 | 32 | 28 | 28 | 0 | 0 | 100.0% |
-| 9. March 3 | 32 | 32 | 32 | 0 | 0 | 100.0% |
-| 10. Swing 1 | 32 | 20 | 20 | 0 | 0 | 100.0% |
-| 10. Swing 2 | 32 | 26 | 26 | 0 | 0 | 100.0% |
-| 10. Swing 3 | 32 | 24 | 24 | 0 | 0 | 100.0% |
-| 11. Bossanova 1 | 32 | 29 | 29 | 0 | 0 | 100.0% |
-| 11. Bossanova 2 | 32 | 33 | 33 | 0 | 0 | 100.0% |
-| 11. Bossanova 3 | 32 | 50 | 50 | 0 | 0 | 100.0% |
-| 12. Cha-Cha | 32 | 48 | 48 | 0 | 0 | 100.0% |
-| 12. Samba | 32 | 47 | 47 | 0 | 0 | 100.0% |
-| 12. Afro | 32 | 50 | 50 | 0 | 0 | 100.0% |
-| 13. Enka | 32 | 26 | 26 | 0 | 0 | 100.0% |
-| 13. Tango | 32 | 22 | 22 | 0 | 0 | 100.0% |
-| 13. Habanera | 32 | 20 | 20 | 0 | 0 | 100.0% |
-| 14. Rock 1 | 32 | 28 | 28 | 0 | 0 | 100.0% |
-| 14. Rock 2 | 32 | 32 | 32 | 0 | 0 | 100.0% |
-| 14. Rock 3 | 32 | 38 | 38 | 0 | 0 | 100.0% |
-| 15. Rock 7 | 32 | 48 | 48 | 0 | 0 | 100.0% |
-| 15. Rock 8 | 32 | 33 | 33 | 0 | 0 | 100.0% |
-| 15. Rock 9 | 32 | 72 | 72 | 0 | 0 | 100.0% |
-| 16. Disco 1 | 32 | 44 | 44 | 0 | 0 | 100.0% |
-| 16. Disco 2 | 32 | 44 | 44 | 0 | 0 | 100.0% |
-| 16. Disco 3 | 32 | 28 | 28 | 0 | 0 | 100.0% |
+| 1A. Waltz | 24 | 12 | 12 | 0 | 0 | 100.0% |
+| 1B. Jazz Waltz | 24 | 15 | 15 | 0 | 0 | 100.0% |
+| 1C. Rock Waltz | 24 | 20 | 20 | 0 | 0 | 100.0% |
+| 2A. Ballad 1 | 24 | 18 | 18 | 0 | 0 | 100.0% |
+| 2B. Ballad 2 | 24 | 19 | 19 | 0 | 0 | 100.0% |
+| 2C. Ballad 3 | 24 | 19 | 19 | 0 | 0 | 100.0% |
+| 3A. 5/4 Beat 1 | 20 | 11 | 11 | 0 | 0 | 100.0% |
+| 3B. 5/4 Beat 2 | 20 | 31 | 31 | 0 | 0 | 100.0% |
+| 3C. 5/4 Beat 3 | 20 | 23 | 23 | 0 | 0 | 100.0% |
+| 4A. Mambo | 32 | 43 | 43 | 0 | 0 | 100.0% |
+| 4B. Rumba | 32 | 40 | 40 | 0 | 0 | 100.0% |
+| 4C. Beguine | 32 | 41 | 41 | 0 | 0 | 100.0% |
+| 5A. Pops 1 | 32 | 28 | 28 | 0 | 0 | 100.0% |
+| 5B. Pops 2 | 32 | 28 | 28 | 0 | 0 | 100.0% |
+| 5C. Pops 3 | 32 | 37 | 37 | 0 | 0 | 100.0% |
+| 6A. Rock 4 | 32 | 29 | 29 | 0 | 0 | 100.0% |
+| 6B. Rock 5 | 32 | 29 | 29 | 0 | 0 | 100.0% |
+| 6C. Rock 6 | 32 | 34 | 34 | 0 | 0 | 100.0% |
+| 7A. Rock 10 | 32 | 22 | 22 | 0 | 0 | 100.0% |
+| 7B. Rock 11 | 32 | 35 | 35 | 0 | 0 | 100.0% |
+| 7C. Rock 12 | 32 | 37 | 37 | 0 | 0 | 100.0% |
+| 8A. Disco 4 | 32 | 48 | 48 | 0 | 0 | 100.0% |
+| 8B. Disco 5 | 32 | 43 | 43 | 0 | 0 | 100.0% |
+| 8C. Disco 6 | 32 | 56 | 56 | 0 | 0 | 100.0% |
+| 9A. Fox Trot 1 | 32 | 18 | 18 | 0 | 0 | 100.0% |
+| 9B. Shuffle 2 | 32 | 28 | 28 | 0 | 0 | 100.0% |
+| 9C. March 3 | 32 | 32 | 32 | 0 | 0 | 100.0% |
+| 10A. Swing 1 | 32 | 20 | 20 | 0 | 0 | 100.0% |
+| 10B. Swing 2 | 32 | 26 | 26 | 0 | 0 | 100.0% |
+| 10C. Swing 3 | 32 | 24 | 24 | 0 | 0 | 100.0% |
+| 11A. Bossanova 1 | 32 | 29 | 29 | 0 | 0 | 100.0% |
+| 11B. Bossanova 2 | 32 | 33 | 33 | 0 | 0 | 100.0% |
+| 11C. Bossanova 3 | 32 | 50 | 50 | 0 | 0 | 100.0% |
+| 12A. Cha-Cha | 32 | 48 | 48 | 0 | 0 | 100.0% |
+| 12B. Samba | 32 | 47 | 47 | 0 | 0 | 100.0% |
+| 12C. Afro | 32 | 50 | 50 | 0 | 0 | 100.0% |
+| 13A. Enka | 32 | 26 | 26 | 0 | 0 | 100.0% |
+| 13B. Tango | 32 | 22 | 22 | 0 | 0 | 100.0% |
+| 13C. Habanera | 32 | 20 | 20 | 0 | 0 | 100.0% |
+| 14A. Rock 1 | 32 | 28 | 28 | 0 | 0 | 100.0% |
+| 14B. Rock 2 | 32 | 32 | 32 | 0 | 0 | 100.0% |
+| 14C. Rock 3 | 32 | 38 | 38 | 0 | 0 | 100.0% |
+| 15A. Rock 7 | 32 | 48 | 48 | 0 | 0 | 100.0% |
+| 15B. Rock 8 | 32 | 33 | 33 | 0 | 0 | 100.0% |
+| 15C. Rock 9 | 32 | 72 | 72 | 0 | 0 | 100.0% |
+| 16A. Disco 1 | 32 | 44 | 44 | 0 | 0 | 100.0% |
+| 16B. Disco 2 | 32 | 44 | 44 | 0 | 0 | 100.0% |
+| 16C. Disco 3 | 32 | 28 | 28 | 0 | 0 | 100.0% |
 
 #### Intro and fill-in
 

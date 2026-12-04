@@ -15,7 +15,7 @@ needs only `<stddef.h>` and `<stdint.h>`, and is C99.
 | Public symbols | `krypton_` functions, `KRYPTON_` enums and macros |
 | Internal symbols | `kr55_` sources and symbols, never visible through the header |
 | Type names | no identifier ends in `_t`; structs are plain `struct` declarations; the context is the only `typedef`, `typedef void *krypton_context` |
-| Numeric API | integers only. Gains are Q16 linear multipliers (`65536` = 1.0), pan positions are Q16 (`32768` = centre), tempo is whole BPM plus a Q16 fraction, swing is a Q16 amount; audio is Q31 internally and Q15 on the wire |
+| Numeric API | integers only. Gains are Q16 linear multipliers (`65536` = 1.0), pan positions are Q16 (`32768` = center), tempo is whole BPM plus a Q16 fraction, swing is a Q16 amount; audio is Q31 internally and Q15 on the wire |
 | Error handling | invalid arguments (null context, out-of-range enum, out-of-range value) are ignored or clamped as documented per call; nothing aborts or asserts |
 | Aliasing | not thread-safe; see Threading below |
 
@@ -40,7 +40,7 @@ pack into `KRYPTON_VERSION_NUMBER` as `0x00MMmmpp`, usable in `#if`.
   setter, trigger and accessor allocate nothing and cannot fail by
   exhaustion. Release a context exactly once with
   `krypton_destroy_context()`; a context used after its release is undefined
-  behaviour. `krypton_destroy_context(NULL)` is a no-op.
+  behavior. `krypton_destroy_context(NULL)` is a no-op.
 
 ## Context life cycle
 
@@ -70,7 +70,7 @@ void krypton_process(krypton_context ctx, int16_t *stereo_out, size_t frames);
 
 Renders `frames` interleaved stereo frames into `stereo_out`. Every voice is
 scaled by its per-instrument gain and split by its pan position (a linear
-law: a centred voice, the default, is half in each channel), and the two
+law: a centered voice, the default, is half in each channel), and the two
 channel sums share the master volume. The KR-55 has no velocity or accent
 control, so there is no velocity input anywhere.
 
@@ -257,8 +257,8 @@ is the only gain that can exceed unity, up to 2.0, so a host can recover the
 guard-bit attenuation or add headroom; see the master volume section below.
 
 Instrument pan is a position 0..1 (0..65536), where 0 is hard left, 65536 is
-hard right and 32768 — the default for every instrument — is centre. The pan
-law is linear, so a centred voice is half in each channel. The pan takes
+hard right and 32768 — the default for every instrument — is center. The pan
+law is linear, so a centered voice is half in each channel. The pan takes
 effect at once, also on a voice that is already sounding; values outside the
 range are clamped.
 
