@@ -337,6 +337,51 @@ in [instruments.md](instruments.md#circuit-fidelity-notes).
   50 ms centroid apart; the quiet body also shortens T40 to 299 ms against
   351 ms. This is recorded rather than chased.
 
+## Second reference set: congas and toms
+
+The four low voices are also checked against the Concrete Collage capture set.
+This is an independent second reference, recorded through different outboard
+gear, so the absolute level and the brightness/capture noise differ from the
+factory set; the comparison deliberately ignores level. For the conga and tom
+rows below, this section supersedes the corresponding rows in
+[Instrument sounds](#instrument-sounds).
+
+The metrics use the same definitions as the factory-set report. The T20/T40
+window is 5 ms for the low conga and 2 ms for the other three voices, matching
+the harness. The reference column is the median over every Concrete shot for
+that voice (8–12 shots each); the spread is noted where it matters. Pitch is
+the same harness method used by `krypton_test --instruments`, with a wider
+search band for the captures.
+
+| Voice | Pitch ref / lib (Hz) | T20 ref / lib (ms) | T40 ref / lib (ms) | End ref / lib (ms) | Centroid ref / lib (Hz) | Env dB | Spec L1 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Low conga | 147.5→131.0 / 147.0→131.5 | 155 / 150 | 310 / 310 | 355 / 360 | 243 / 160 | 0.89 | 0.071 |
+| High conga | 192.0→183.5 / 172.5→166.5 | 108 / 108 | 226 / 232 | 283 / 284 | 344 / 202 | 0.81 | 0.409 |
+| Low tom | 156.5→121.8 / 157.5→106.5 | 120 / 114 | 252 / 236 | 366 / 344 | 413 / 375 | 2.31 | 0.088 |
+| Tom-tom | 242.5→153.2 / 226.5→148.0 | 74 / 118 | 162 / 300 | 360 / 728 | 662 / 506 | 9.31 | 0.548 |
+
+- **Low conga** is essentially matched on every metric: the envelope distance
+  is under 1 dB, the 1/3-octave L1 is 0.071, and pitch, T20/T40 and end agree
+  within a few milliseconds. The 50 ms centroid is lower than the capture
+  because the capture's outboard noise lifts its attack centroid; the body and
+  decay are the comparison targets here.
+- **Low tom** is close on the body: L1 0.088, envelope 2.31 dB, start pitch
+  and T20/T40/end within ~20 ms. The harness end pitch of 106.5 Hz is pulled
+  down by the now-matched red-noise bed, not by the body (the body settles near
+  120 Hz); the capture shows the same tendency with a shallower noise floor.
+- **High conga** matches the timing and end almost exactly, but the library
+  keeps the old factory unit's trimmer tuning (172.5→166.5 Hz) while this capture
+  sits at 192→184 Hz. That ~1.5–2 semitone gap drives the 0.409 spectral L1.
+  It is recorded, not retuned at this checkpoint.
+- **Tom-tom** has not been reworked for the new set, so it still follows the
+  old factory capture: its body rings much longer than the Concrete high tom
+  (T40 300 vs 162 ms, end 728 vs 360 ms) and the envelope distance is 9.31 dB.
+  It stays as-is at this checkpoint; the low tom is the voice that was
+  converted to the shared tom generator.
+
+The low conga and low tom are the accepted checkpoint voices. The high conga
+and tom-tom remain on their previous calibrations pending a later pass.
+
 ## Rhythm patterns
 
 The rhythm data is compared against the chart transcription in

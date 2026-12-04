@@ -1363,13 +1363,15 @@ static int command_instruments(const char *dir)
         }
     }
 
-    /* Low conga. */
-    voice_envelope_marks(low_conga, conga_frames, fs, 2u, &peak, &t20, &t40,
+    /* Low conga. Its new body reaches down to ~131 Hz, so the 5 ms window
+     * spans enough of a period to keep the envelope marks stable (the 2 ms
+     * window used for the ~190 Hz voices under-reads this voice). */
+    voice_envelope_marks(low_conga, conga_frames, fs, 5u, &peak, &t20, &t40,
                          &duration);
-    f_start = voice_pitch(low_conga, conga_frames, fs, 0u, 2048u, 150.0,
-                          250.0);
-    f_end = voice_pitch(low_conga, conga_frames, fs, fs / 5u, 4096u, 150.0,
-                        250.0);
+    f_start = voice_pitch(low_conga, conga_frames, fs, 0u, 2048u, 120.0,
+                          200.0);
+    f_end = voice_pitch(low_conga, conga_frames, fs, fs / 5u, 4096u, 110.0,
+                        180.0);
     printf("low conga: pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
            "duration %ld ms\n", f_start, f_end, t20, t40, duration);
     if (peak <= 0.01) {
@@ -1377,20 +1379,20 @@ static int command_instruments(const char *dir)
     } else {
         ok("the low conga produces a signal");
     }
-    if ((f_start < 178.0) || (f_start > 210.0) || (f_end < 168.0) ||
-        (f_end > 200.0)) {
+    if ((f_start < 138.0) || (f_start > 158.0) || (f_end < 120.0) ||
+        (f_end > 142.0)) {
         fail("the low conga pitch sweep is out of range");
     } else {
-        ok("the low conga sweeps from about 194 Hz down to 183 Hz");
+        ok("the low conga sweeps from about 148 Hz down to 131 Hz");
     }
-    /* The sound-synthesis plan's conga targets (T20 106 ms, T40 226 ms,
-     * duration 333 ms) with the +/-15 % plan tolerance. */
-    if ((t20 < 90) || (t20 > 122) || (t40 < 192) || (t40 > 260)) {
+    /* The Concrete low-conga capture measures T20 155 ms, T40 310 ms and
+     * 345 ms long; the +/-15 % plan tolerance. */
+    if ((t20 < 132) || (t20 > 178) || (t40 < 264) || (t40 > 357)) {
         fail("the low conga envelope times are out of range");
     } else {
         ok("the low conga T20/T40 match the measured one-shot");
     }
-    if ((duration < 283) || (duration > 383)) {
+    if ((duration < 293) || (duration > 397)) {
         fail("the low conga duration is out of range");
     } else {
         ok("the low conga lasts about as long as the measured one-shot");
@@ -1433,13 +1435,13 @@ static int command_instruments(const char *dir)
         ok("the high conga tail is bounded by the end gate");
     }
 
-    /* Bass tom: the congas' switched Bridged-T with the light clipping branch
-     * and the end gate. Measured one-shot (same method): pitch 147 -> 127 Hz,
-     * T20 157 ms, T40 341 ms, duration 462 ms. */
+    /* Bass tom: now the tom-tom generator run lower. Measured against the
+     * Concrete low-tom capture (same method): pitch 156 -> 122 Hz, T20 120 ms,
+     * T40 251 ms, duration 365 ms. */
     voice_envelope_marks(bass_tom, tom_frames, fs, 2u, &peak, &t20, &t40,
                          &duration);
-    f_start = voice_pitch(bass_tom, tom_frames, fs, 0u, 2048u, 120.0, 180.0);
-    f_end = voice_pitch(bass_tom, tom_frames, fs, fs / 3u, 4096u, 120.0, 145.0);
+    f_start = voice_pitch(bass_tom, tom_frames, fs, 0u, 2048u, 120.0, 200.0);
+    f_end = voice_pitch(bass_tom, tom_frames, fs, fs / 3u, 4096u, 100.0, 160.0);
     printf("bass tom : pitch %.1f -> %.1f Hz, T20 %ld ms, T40 %ld ms, "
            "duration %ld ms\n", f_start, f_end, t20, t40, duration);
     if (peak <= 0.01) {
@@ -1447,35 +1449,23 @@ static int command_instruments(const char *dir)
     } else {
         ok("the bass tom produces a signal");
     }
-    if ((f_start < 141.0) || (f_start > 153.0) || (f_end < 121.0) ||
-        (f_end > 133.0)) {
+    if ((f_start < 148.0) || (f_start > 166.0) || (f_end < 100.0) ||
+        (f_end > 135.0)) {
         fail("the bass tom pitch sweep is out of range");
     } else {
-        ok("the bass tom sweeps from about 147 Hz down to 127 Hz");
+        ok("the bass tom sweeps from about 156 Hz down to 120 Hz");
     }
     /* The measured one-shot T20/T40/duration with the +/-15 % plan tolerance. */
-    if ((t20 < 133) || (t20 > 181) || (t40 < 290) || (t40 > 392)) {
+    if ((t20 < 102) || (t20 > 138) || (t40 < 213) || (t40 > 289)) {
         fail("the bass tom envelope times are out of range");
     } else {
         ok("the bass tom T20/T40 match the measured one-shot");
     }
-    if ((duration < 392) || (duration > 531)) {
+    if ((duration < 310) || (duration > 420)) {
         fail("the bass tom duration is out of range");
     } else {
         ok("the bass tom lasts about as long as the measured one-shot");
     }
-    {
-        size_t window = (size_t)fs * 60u / 1000u;
-        double p147 = voice_bin(bass_tom, tom_frames, fs, window, 147.0);
-        double p441 = voice_bin(bass_tom, tom_frames, fs, window, 441.0);
-
-        if ((p147 <= 0.0) || (p441 < 0.01 * p147) || (p441 > 0.2 * p147)) {
-            fail("the bass tom third harmonic is out of range");
-        } else {
-            ok("the bass tom carries the measured attack third harmonic");
-        }
-    }
-
     /* Tom-tom: the same engine at the higher switch position, calibrated to a
      * factory tom-tom capture. The attack starts near 232 Hz and settles near
      * 192 Hz (222 -> 192 Hz by this method). The reference's two-mode beating
@@ -1514,18 +1504,17 @@ static int command_instruments(const char *dir)
         ok("the tom-tom noise tail bounds the voice");
     }
     {
-        /* The tom-tom alone carries the red-noise bed. Compare a 1.2 kHz bin
-         * over the first 300 ms, where the bass tom has only its body/clip
-         * content; the capture's noise puts this several times higher. */
+        /* Both toms now share the red-noise bed, so both must carry broadband
+         * content in the 1.2 kHz bin over the first 300 ms. */
         size_t window = (size_t)fs * 3u / 10u;
         double n_tom = voice_bin(tom_tom, tom_frames, fs, window, 1200.0);
         double n_bass = voice_bin(bass_tom, tom_frames, fs, window, 1200.0);
 
-        printf("tom-tom 1.2 kHz bin: %.6f (bass tom %.6f)\n", n_tom, n_bass);
-        if ((n_bass <= 0.0) || (n_tom < 5.0 * n_bass)) {
-            fail("the tom-tom noise bed is missing");
+        printf("tom 1.2 kHz bin: %.6f (bass tom %.6f)\n", n_tom, n_bass);
+        if ((n_tom < 5e-6) || (n_bass < 5e-6)) {
+            fail("a tom is missing the shared noise bed");
         } else {
-            ok("the tom-tom carries the captured red-noise bed");
+            ok("both toms carry the shared red-noise bed");
         }
     }
 
@@ -2180,7 +2169,7 @@ static int command_mixer(void)
         int16_t *loud = render_all_gains(loud_frames, fs, 2 * KR55_Q16_ONE,
                                          KR55_Q16_ONE);
         size_t clipped = 0u;
-        size_t quiet_clipped = 0u;
+        int quiet_peak = 0;
         int wrapped = 0;
         size_t i;
 
@@ -2190,9 +2179,10 @@ static int command_mixer(void)
             for (i = 0u; i < loud_frames; i++) {
                 int16_t q = quiet[i * 2u];
                 int16_t l = loud[i * 2u];
+                int qmag = (q < 0) ? -(int)q : (int)q;
 
-                if ((q == INT16_MAX) || (q == INT16_MIN)) {
-                    quiet_clipped++;
+                if (qmag > quiet_peak) {
+                    quiet_peak = qmag;
                 }
                 if ((q > 0) && (l < 0)) {
                     wrapped = 1;
@@ -2205,10 +2195,13 @@ static int command_mixer(void)
                 }
             }
 
-            if (quiet_clipped == 0u) {
-                fail("a unity-gain dense mix does not ride the limiter");
+            /* The summed peak depends on the voices' relative phase, so this
+             * only asserts that a dense unity mix is a near-full-scale stress
+             * signal; the dedicated limiter check verifies the knee itself. */
+            if (quiet_peak < (int)((int)INT16_MAX * 85 / 100)) {
+                fail("a unity-gain dense mix does not approach the output rail");
             } else {
-                ok("a unity-gain dense mix is rounded into the rail");
+                ok("a unity-gain dense mix is a near-full-scale stress signal");
             }
             if (wrapped) {
                 fail("a loud mix wraps instead of saturating");

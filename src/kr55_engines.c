@@ -11,7 +11,7 @@
  *               goes through a soft asymmetric saturator (the knee shape and
  *               the strong measured even partial), a ~20 Hz DC blocker, an
  *               ~11 kHz output roll-off and the end gate that bounds the tail.
- *   Conga:      sin(194 -> 183 Hz) * env over a 60 ms pitch sweep, plus a
+ *   Conga:      sin(154 -> 131 Hz) * env over a 60 ms pitch sweep, plus a
  *               short low-passed noise attack carrying the trigger bleed.
  *               The high conga reuses the engine at 176 -> 166 Hz and bounds
  *               its trimmed reference tail with the shared end gate.
@@ -220,16 +220,14 @@ int32_t kr55_engine_conga_process(struct kr55_voice *voice,
 
 /* The toms share the congas' switched Bridged-T circuit but use the circuit's
  * light clipping branch. The body is a swept sine through the symmetric clip.
- * The bass tom adds its strike as a fast pitch overshoot on the body itself
- * and a quiet second swept mode summed after the body clip, so that mode keeps
- * its own decay instead of following the clip;
- * the tom-tom capture additionally carries a red noise bed that tracks the
- * strike (a fast click over a long tail), so
- * the tom voice reads the shared red-noise bus through a high-pass and a
- * low-pass, shaped by its own two-stage envelope. The noise gain is
- * zero on the bass tom, which disables that path. The end gate follows the
- * louder of the body and noise levels, so the tom-tom's noise tail is not cut
- * at the body's earlier mark. */
+ * Both toms are the same generator: a low-clipped body with an optional
+ * quadratic pitch bend, a sub-octave bed and a red-noise bed that tracks the
+ * strike (a fast click over a long tail). The noise is the shared red-noise
+ * bus through a per-voice high-pass and low-pass, shaped by its own two-stage
+ * envelope. The low tom runs the same path at lower frequencies and a lower
+ * noise gain; the fields that are zero simply disable the optional sub, bend,
+ * noise or second mode. The end gate follows the louder of the body and noise
+ * levels, so a noise tail is not cut at the body's earlier mark. */
 static int32_t shaped_tom_noise(struct kr55_voice *voice,
                                 const struct kr55_bus_frame *bus)
 {

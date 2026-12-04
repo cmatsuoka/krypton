@@ -196,19 +196,19 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0, 0,
         10000u, 181u, 900u, 0, 120000u
     },
-    /* The low conga: a 194 -> 183 Hz body over a 60 ms pitch sweep with one
+    /* The low conga: a 154 -> 131 Hz body over a 60 ms pitch sweep with one
      * ~45 ms decay stage (the two stages share a rate and carry 90 % / 10 %
      * so they sum to a single exponential, as the measured sample does). A
      * short 700 Hz-low-passed noise burst is the conga's attack; it also
      * carries the trigger bleed the hardware mixes into this voice. */
     [KRYPTON_INSTR_LOW_CONGA] = {
         KR55_ENGINE_CONGA,
-        194u, 183u, 60000u,
-        112400u, 112400u, Q30_PERCENT(90), Q30_PERCENT(10), 2000u,
+        154u, 131u, 60000u,
+        160000u, 160000u, Q30_PERCENT(90), Q30_PERCENT(10), 2000u,
         Q16_PERCENT(100),
         2000u, 8000u, Q30_PERCENT(60), Q30_PERCENT(40),
         0u, 700u,
-        0, 0u,
+        (int32_t)(((int64_t)5000 * KR55_Q30_ONE) / 1000000), 20000u,
         Q16_PERCENT(12), KR55_Q16_ONE
     },
     /* The high conga is calibrated to a factory high-conga capture: the body
@@ -230,41 +230,39 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         (int32_t)(((int64_t)5000 * KR55_Q30_ONE) / 1000000), 10000u,
         Q16_PERCENT(24), KR55_Q16_ONE
     },
-    /* The bass tom is the congas' switched Bridged-T without either noise
-     * layer (the conga attack or the tom-tom's noise bed). Its body sweeps
-     * 150 -> 126 Hz over a long ~160 ms pitch glide (the diode branch keeps
-     * the pitch high while the amplitude is large, so the measured glide is
-     * much slower than the congas' 60 ms), with one ~76 ms decay. The captured
-     * strike is abrupt and bright: the first cycle runs above the swept pitch,
-     * so a short 240 Hz overshoot decaying over 0.8 ms is added at the trigger,
-     * the oscillator starts a fifth of a cycle in, and the amplitude ramp is
-     * shortened to 0.27 ms. Together they reproduce the capture's fast first
-     * excursion and its 200-700 Hz attack energy without a separate noise
-     * burst. The circuit's light clipping branch (the 3M2 diode network)
-     * bends only the top of the attack waveform, so it stays clean once the
-     * amplitude has fallen. Its third harmonic fades with the clip, so a quiet
-     * 7 % third-harmonic oscillator tracks the same 3x sweep on its own ~40 ms
-     * decay and is summed after the clip; phase-locking it to the body keeps
-     * the two in step instead of beating. The end gate bounds the tail where
-     * the reference one-shot is trimmed (still at about -54 dB). */
+    /* The bass tom is the tom-tom generator run lower: the same low-clipped
+     * body, quadratic pitch bend, sub-octave and red-noise bed. The Concrete
+     * low-tom capture matches the high tom's spectral shape at a ~0.65
+     * frequency scale, so the body sweeps 160 -> 121 Hz with a slower decay
+     * and a shorter, quieter noise bed; its near-pure low tone also runs a
+     * much smaller sub-octave than the tom-tom. */
     [KRYPTON_INSTR_BASS_TOM] = {
-        KR55_ENGINE_TOM,
-        150u, 126u, 160000u,
-        190000u, 190000u, Q30_PERCENT(90), Q30_PERCENT(10), 270u,
-        Q16_PERCENT(100),
-        0u, 0u, 0, 0,
-        0u, 0u,
-        (int32_t)(((int64_t)3200 * KR55_Q30_ONE) / 1000000), 38000u,
-        0, KR55_Q16_ONE,
-        Q16_PERCENT(100), Q16_PERCENT(13),
-        .start_phase = 0x03200000u,
-        .overshoot_hz = 240u,
-        .overshoot_us = 800u,
-        .upper_start_hz = 450u,
-        .upper_end_hz = 378u,
-        .upper_pitch_us = 160000u,
-        .upper_decay_us = 100000u,
-        .upper_gain_q16 = Q16_PERCENT(7)
+        .engine = KR55_ENGINE_TOM,
+        .f_start_hz = 160u,
+        .f_end_hz = 121u,
+        .pitch_us = 80000u,
+        .env_fast_us = 150000u,
+        .env_slow_us = 150000u,
+        .env_fast_amp_q30 = Q30_PERCENT(90),
+        .env_slow_amp_q30 = Q30_PERCENT(10),
+        .env_attack_us = 800u,
+        .body_gain_q16 = Q16_PERCENT(100),
+        .noise_fast_us = 30000u,
+        .noise_slow_us = 230000u,
+        .noise_fast_amp_q30 = Q30_PERCENT(85),
+        .noise_slow_amp_q30 = Q30_PERCENT(15),
+        .noise_hp_hz = 50u,
+        .out_lp_hz = 300u,
+        .gate_threshold_q30 =
+            (int32_t)(((int64_t)5000 * KR55_Q30_ONE) / 1000000),
+        .gate_release_us = 25000u,
+        .rattle_gain_q16 = Q16_PERCENT(200),
+        .trim_q16 = Q16_PERCENT(250),
+        .shaper_drive_q16 = Q16_PERCENT(100),
+        .shaper_scale_q16 = Q16_PERCENT(3),
+        .sub_gain_q16 = Q16_PERCENT(1),
+        .sub_ratio_q16 = (int32_t)(((int64_t)50 * KR55_Q16_ONE) / 100),
+        .pitch_bend_us = 150000u
     },
     /* The tom-tom is the same circuit and engine, calibrated to a factory
      * tom-tom capture. The capture is not a clean tone: its ~200 Hz energy is

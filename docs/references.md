@@ -51,3 +51,12 @@
   also hosts single-voice recordings made from the analysed unit. Its
   high-conga and tom-tom one-shots are the calibration references for those
   two voices (see `docs/instruments.md` and `docs/validation.md`).
+
+- **Concrete Collage, "Concrete 55 - Compilation & Sample Pack"** (2019) -
+  <https://concretecollage.bandcamp.com/album/concrete-55-compilation-sample-pack>.
+  Multi-hit one-shots of Ohmwerk's KR-55 covering all twelve voices, recorded
+  through an Elysia Karakter 500 for extra edge. Distributed as 24-bit/48 kHz
+  WAVs (plus an Ableton Live kit), with raw and "EQ 2022" variants of the kick
+  and cymbal. Used as an independent second reference for the toms and congas
+  and as a cross-check for the remaining voices; its outboard processing is
+  treated as capture coloration, not instrument content.
