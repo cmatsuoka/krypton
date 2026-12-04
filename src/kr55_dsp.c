@@ -585,6 +585,13 @@ int32_t kr55_biquad_process(struct kr55_biquad *filter, int32_t sample_q31)
     return filter->y1;
 }
 
+void kr55_biquad_scale(struct kr55_biquad *filter, int32_t gain_q16)
+{
+    filter->b0 = (int32_t)(((int64_t)filter->b0 * gain_q16) >> 16);
+    filter->b1 = (int32_t)(((int64_t)filter->b1 * gain_q16) >> 16);
+    filter->b2 = (int32_t)(((int64_t)filter->b2 * gain_q16) >> 16);
+}
+
 /* Read one entry of the soft-clip curve. Only the non-negative half is stored;
  * entry 127 is the exact negation of entry 128, and indices below that are
  * never reached by the magnitude-only lookup. */

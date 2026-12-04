@@ -247,6 +247,9 @@ void kr55_biquad_set_lowpass_coeffs(struct kr55_biquad *filter,
 void kr55_biquad_set_lowpass(struct kr55_biquad *filter,
                              uint32_t freq_hz, uint32_t sample_rate);
 int32_t kr55_biquad_process(struct kr55_biquad *filter, int32_t sample_q31);
+/* Fold a Q16 output gain into the feed-forward coefficients. Scaling only the
+ * numerator scales the whole filter response, state included. */
+void kr55_biquad_scale(struct kr55_biquad *filter, int32_t gain_q16);
 
 /* Pulse oscillator for the shared metallic buses.
  *

@@ -150,7 +150,7 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         125000u, 610000u, Q30_PERCENT(60), Q30_PERCENT(40),
         2500u, 3000u,
         (int32_t)(((int64_t)45000 * KR55_Q30_ONE) / 1000000), 3000000u,
-        Q16_PERCENT(28), KR55_Q16_ONE,
+        Q16_PERCENT(28), Q16_PERCENT(200),
         0, 0,
         21000u, 0u, 8500u, Q16_PERCENT(10), 0u, 1500u,
         9000u, Q16_PERCENT(30), 40000u,
@@ -171,7 +171,7 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0u, 0u, 0, 0,
         0u, 0u,
         (int32_t)(((int64_t)95000 * KR55_Q30_ONE) / 1000000), 11000u,
-        0, KR55_Q16_ONE,
+        0, Q16_PERCENT(200),
         0, 0,
         10000u, 181u, 0u, 0, 0u
     },
@@ -192,7 +192,7 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         0u, 0u, 0, 0,
         0u, 0u,
         (int32_t)(((int64_t)114500 * KR55_Q30_ONE) / 1000000), 37500u,
-        0, KR55_Q16_ONE,
+        0, Q16_PERCENT(200),
         0, 0,
         10000u, 181u, 900u, 0, 120000u
     },
@@ -455,6 +455,22 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
         kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
                            config->gate_release_us, sample_rate);
         voice->metal_slow_gain_q16 = config->metal_slow_gain_q16;
+        /* The cymbal's filters run before saturating adds, so folding the
+         * trim into them would change its envelope. Fold it into the three
+         * level constants applied after those adds instead. */
+        if (voice->trim_q16 != KR55_Q16_ONE) {
+            voice->metal_fast.fast_amp =
+                (int32_t)(((int64_t)voice->metal_fast.fast_amp *
+                           (int64_t)voice->trim_q16) >> 16);
+            voice->metal_fast.slow_amp =
+                (int32_t)(((int64_t)voice->metal_fast.slow_amp *
+                           (int64_t)voice->trim_q16) >> 16);
+            voice->metal_slow_gain_q16 =
+                kr55_mul_q16(voice->metal_slow_gain_q16, voice->trim_q16);
+            voice->wash_gain_q16 =
+                kr55_mul_q16(voice->wash_gain_q16, voice->trim_q16);
+            voice->trim_q16 = KR55_Q16_ONE;
+        }
         break;
 
     case KR55_ENGINE_CLOSED_HAT:
@@ -468,6 +484,11 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                                  config->metal_tone_q88, sample_rate);
         kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
                            config->gate_release_us, sample_rate);
+        /* Fold the voice trim into the band-pass feeding the VCA. */
+        if (voice->trim_q16 != KR55_Q16_ONE) {
+            kr55_biquad_scale(&voice->metal_tone, voice->trim_q16);
+            voice->trim_q16 = KR55_Q16_ONE;
+        }
         break;
 
     case KR55_ENGINE_OPEN_HAT:
@@ -483,6 +504,11 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
                                  sample_rate);
         kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
                            config->gate_release_us, sample_rate);
+        /* Fold the voice trim into the band-pass feeding the VCA. */
+        if (voice->trim_q16 != KR55_Q16_ONE) {
+            kr55_biquad_scale(&voice->metal_tone, voice->trim_q16);
+            voice->trim_q16 = KR55_Q16_ONE;
+        }
         voice->metal_hold_samples =
             (uint32_t)(((uint64_t)config->metal_hold_us * sample_rate) /
                        1000000u);
