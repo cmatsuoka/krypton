@@ -26,7 +26,11 @@ as a capture artifact rather than chased in the model.
 
 - sample rate: 44100 Hz
 - reference set: mono, 16-bit, full natural tails
-- library render: one instrument, velocity 127, factory mix, mono render
+- reference sources: the Korg Rhythm 55 preset beatbox set for most voices,
+  the Electric Druid one-shots for the high conga and tom-tom, and the
+  Concrete Collage recordings as the second reference for the low conga, bass
+  tom and tom-tom
+- library render: one instrument, velocity 127, default mix, mono render
   (`krypton_test --instruments` writes the 16-bit WAV used here)
 - comparison window: the reference sample's own length plus 50 ms; the render
   is padded or truncated to the same window for the envelope and spectral
@@ -70,6 +74,7 @@ as a capture artifact rather than chased in the model.
 | Bass drum | 54 / 54 (peak) | 124 / 104 | 239 / 224 | 364 / 394 | 1.58 | 0.070 |
 | Snare | 1349 / 1611 (centroid) | 76 / 75 | 126 / 129 | 210 / 211 | 3.59 | 0.302 |
 | Low conga | 192 / 190 (centroid) | 106 / 99 | 226 / 205 | 333 / 373 | 2.89 | 0.096 |
+| High conga | 192 / 191 (centroid) | 108 / 107 | 231 / 231 | 281 / 283 | 1.12 | 0.009 |
 | Cowbell | 3721 / 3684 (centroid) | 82 / 81 | 150 / 137 | 202 / 215 | 3.05 | 0.082 |
 | Rimshot | 553 / 520 (centroid) | 12 / 12 | 20 / 20 | 33 / 34 | 0.87 | 0.044 |
 | Claves | 2484 / 2456 (centroid) | 8 / 8 | 10 / 11 | 17 / 16 | 0.86 | 0.004 |
@@ -77,7 +82,6 @@ as a capture artifact rather than chased in the model.
 | Closed hat | — | 60 / 61 | 92 / 85 | 107 / 99 | 1.27 | 0.278 |
 | Open hat | — | 225 / 239 | 275 / 277 | 303 / 321 | 1.19 | 0.297 |
 | Tom (bass) | 194 / 163 (centroid) | 157 / 151 | 341 / 345 | 462 / 466 | 0.92 | 0.072 |
-| High conga | 192 / 191 (centroid) | 108 / 107 | 231 / 231 | 281 / 283 | 1.12 | 0.009 |
 | Tom-tom | 592 / 494 (centroid) | 44 / 117 | 351 / 299 | 710 / 726 | 3.27 | 0.768 |
 
 The bass-drum peak is the first-50 ms FFT peak in 30 Hz–5 kHz; its T20/T40 use
@@ -91,10 +95,14 @@ rows carry the full six-frequency metallic grid
 value; a waveform-peak reference reads 184 ms. Its T40 is reported for the
 record but not gated by the test, because the capture's trim sets it.
 
-The high conga and tom-tom rows use their factory one-shots. The high conga is
-essentially identical on every metric. The tom-tom's raw T20 is the capture's
-broadband click rather than a body measurement; its body decay agrees with the
-bass tom and its octave-band split matches the capture (see [Toms](#toms)).
+The high conga and tom-tom rows use their Electric Druid one-shots. The high
+conga is essentially identical on every metric. The tom-tom's raw T20 is the
+capture's broadband click rather than a body measurement; its body decay agrees
+with the bass tom and its octave-band split matches the capture (see
+[Toms](#toms)). The low conga and bass tom rows record the Korg Rhythm 55
+preset beatbox set; the Concrete Collage comparison in [Second reference set:
+low conga, bass tom and
+tom-tom](#second-reference-set-low-conga-bass-tom-and-tom-tom) supersedes them.
 
 The gated comparisons use a per-instrument tolerance because the short voices
 are dominated by window resolution and the captures are unit-specific. The
@@ -179,9 +187,13 @@ capture artifact rather than instrument content (see
 
 #### Congas
 
-The low conga sweeps 190.5 → 183 Hz (reference 192 → 183 Hz) with T20/T40
-99/205 ms and a 373 ms end, inside the ±15 % tolerance and the 106/226/333 ms
-targets, with negligible energy above 800 Hz.
+The low conga is now calibrated to the Concrete capture: it sweeps
+147.0 → 131.5 Hz (reference 147.5 → 131.0 Hz) with T20/T40 150/310 ms and a
+360 ms end, inside the ±15 % tolerance and within a few milliseconds of the
+155/310/355 ms targets, with negligible energy above 800 Hz. The earlier Korg
+Rhythm 55 preset-beatbox 190.5 → 183 Hz sweep is superseded (see [Second
+reference set: low conga, bass tom and
+tom-tom](#second-reference-set-low-conga-bass-tom-and-tom-tom)).
 
 The high conga sweeps 172.5 → 166.5 Hz (capture 173.5 → 166.5 Hz), has a
 99.9/0.1 % octave split (0–200 / 200–800 Hz) on both sides, and a brighter
@@ -189,10 +201,15 @@ onset giving a 0.5 % centroid difference; it is inside 5 % on every metric.
 
 #### Toms
 
-The bass tom sweeps 147.0 → 128.5 Hz (reference 147 → 127 Hz), inside the
-±15 % tolerance and the 144/327/469 ms targets; 99.8 % of its energy is below
-200 Hz, the attack third harmonic is present, and its bright 200–700 Hz attack
-splits 0.44/0.51/0.05 against 0.45/0.50/0.05.
+The bass tom is now the shared tom generator tuned lower and calibrated to the
+Concrete low-tom capture. It sweeps 157.5 → 106.5 Hz by the harness method (the
+underlying body runs 160 → 121 Hz), with T20/T40 114/236 ms and a 344 ms end
+against the capture's 120/252/366 ms; the envelope distance is 2.31 dB and the
+1/3-octave L1 0.088. The harness end pitch is pulled down by the matched
+red-noise bed rather than by the body. The earlier Korg Rhythm 55
+preset-beatbox 147.0 → 128.5 Hz sweep is superseded (see [Second reference set:
+low conga, bass tom and
+tom-tom](#second-reference-set-low-conga-bass-tom-and-tom-tom)).
 
 The tom-tom is a two-mode ring whose ~200 Hz ridge bends down; the render
 tracks 226 → 210 → 205 → 183 Hz. Its octave split is 27.6/72.1/0.2 % against
@@ -327,37 +344,39 @@ in [instruments.md](instruments.md#circuit-fidelity-notes).
 - **Remaining metallic deltas**: the cymbal's 3–8 kHz share is about 2.5
   points low and its 8–22 kHz share about 3 points high; the sub-6 kHz noise
   density is close to the capture. The 1/3-octave L1 is 0.186.
-- **High conga pitch is unit-specific**: the factory capture measures
+- **High conga pitch is unit-specific**: the Electric Druid capture measures
   176→166 Hz, below the low conga, so the library's absolute pitch follows that
   recorded unit rather than the nominal ratio.
 - **Tom-tom residual**: the octave-band split, low-frequency content and
-  red-noise bed follow the factory capture, and the 1/3-octave L1 is 0.77. The
-  remaining differences are the capture's two-mode ~280–320 Hz partials and its
+  red-noise bed follow the Electric Druid capture, and the 1/3-octave L1 is
+  0.77. The remaining differences are the capture's two-mode ~280–320 Hz
+  partials and its
   fast broadband trigger click (the bed's own click is slower), which keep the
   50 ms centroid apart; the quiet body also shortens T40 to 299 ms against
   351 ms. This is recorded rather than chased.
 
-## Second reference set: congas and toms
+## Second reference set: low conga, bass tom and tom-tom
 
-The four low voices are also checked against the Concrete Collage capture set.
-This is an independent second reference, recorded through different outboard
-gear, so the absolute level and the brightness/capture noise differ from the
-factory set; the comparison deliberately ignores level. For the conga and tom
-rows below, this section supersedes the corresponding rows in
-[Instrument sounds](#instrument-sounds).
+The low conga, bass tom and tom-tom are checked against the Concrete Collage
+capture set. This is an independent second reference, recorded through
+different outboard gear, so the absolute level and the brightness/capture noise
+differ from the Korg Rhythm 55 preset beatbox set; the comparison deliberately
+ignores level. The low conga and bass tom use the Concrete set as their
+calibration reference, and the tom-tom is compared against the Concrete high
+tom while still following its Electric Druid capture. Where a row conflicts
+with [Instrument sounds](#instrument-sounds), this section supersedes it.
 
-The metrics use the same definitions as the factory-set report. The T20/T40
-window is 5 ms for the low conga and 2 ms for the other three voices, matching
-the harness. The reference column is the median over every Concrete shot for
-that voice (8–12 shots each); the spread is noted where it matters. Pitch is
-the same harness method used by `krypton_test --instruments`, with a wider
-search band for the captures.
+The metrics use the same definitions as the primary-reference report. The
+T20/T40 window is 5 ms for the low conga and 2 ms for both toms, matching the
+harness. The reference column is the median over every Concrete shot for that
+voice (8–12 shots each); the spread is noted where it matters. Pitch is the same
+harness method used by `krypton_test --instruments`, with a wider search band
+for the captures.
 
 | Voice | Pitch ref / lib (Hz) | T20 ref / lib (ms) | T40 ref / lib (ms) | End ref / lib (ms) | Centroid ref / lib (Hz) | Env dB | Spec L1 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Low conga | 147.5→131.0 / 147.0→131.5 | 155 / 150 | 310 / 310 | 355 / 360 | 243 / 160 | 0.89 | 0.071 |
-| High conga | 192.0→183.5 / 172.5→166.5 | 108 / 108 | 226 / 232 | 283 / 284 | 344 / 202 | 0.81 | 0.409 |
-| Low tom | 156.5→121.8 / 157.5→106.5 | 120 / 114 | 252 / 236 | 366 / 344 | 413 / 375 | 2.31 | 0.088 |
+| Bass tom | 156.5→121.8 / 157.5→106.5 | 120 / 114 | 252 / 236 | 366 / 344 | 413 / 375 | 2.31 | 0.088 |
 | Tom-tom | 242.5→153.2 / 226.5→148.0 | 74 / 118 | 162 / 300 | 360 / 728 | 662 / 506 | 9.31 | 0.548 |
 
 - **Low conga** is essentially matched on every metric: the envelope distance
@@ -365,22 +384,20 @@ search band for the captures.
   within a few milliseconds. The 50 ms centroid is lower than the capture
   because the capture's outboard noise lifts its attack centroid; the body and
   decay are the comparison targets here.
-- **Low tom** is close on the body: L1 0.088, envelope 2.31 dB, start pitch
-  and T20/T40/end within ~20 ms. The harness end pitch of 106.5 Hz is pulled
-  down by the now-matched red-noise bed, not by the body (the body settles near
-  120 Hz); the capture shows the same tendency with a shallower noise floor.
-- **High conga** matches the timing and end almost exactly, but the library
-  keeps the old factory unit's trimmer tuning (172.5→166.5 Hz) while this capture
-  sits at 192→184 Hz. That ~1.5–2 semitone gap drives the 0.409 spectral L1.
-  It is recorded, not retuned at this checkpoint.
+- **Bass tom** (the Concrete low-tom set) is close on the body: L1 0.088,
+  envelope 2.31 dB, start pitch and T20/T40/end within ~20 ms. The harness end
+  pitch of 106.5 Hz is pulled down by the now-matched red-noise bed, not by the
+  body (the body settles near 120 Hz); the capture shows the same tendency with
+  a shallower noise floor.
 - **Tom-tom** has not been reworked for the new set, so it still follows the
-  old factory capture: its body rings much longer than the Concrete high tom
-  (T40 300 vs 162 ms, end 728 vs 360 ms) and the envelope distance is 9.31 dB.
-  It stays as-is at this checkpoint; the low tom is the voice that was
-  converted to the shared tom generator.
+  older Electric Druid capture: its body rings much longer than the Concrete
+  high tom (T40 300 vs 162 ms, end 728 vs 360 ms) and the envelope distance is
+  9.31 dB. It stays as-is at this checkpoint; the bass tom is the voice that
+  was converted to the shared tom generator.
 
-The low conga and low tom are the accepted checkpoint voices. The high conga
-and tom-tom remain on their previous calibrations pending a later pass.
+The low conga and bass tom are the accepted checkpoint voices. The tom-tom
+remains on its Electric Druid calibration pending a later pass; the high conga
+also stays on its Electric Druid one-shot and is not part of this checkpoint.
 
 ## Rhythm patterns
 

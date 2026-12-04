@@ -1398,8 +1398,8 @@ static int command_instruments(const char *dir)
         ok("the low conga lasts about as long as the measured one-shot");
     }
 
-    /* High conga: calibrated to a factory high-conga capture. The body sweeps
-     * 176 -> 166 Hz (172.5 -> 166.5 Hz by this method) and the end gate
+    /* High conga: calibrated to an Electric Druid high-conga capture. The body
+     * sweeps 176 -> 166 Hz (172.5 -> 166.5 Hz by this method) and the end gate
      * bounds the trimmed tail at the captured ~281 ms (T20/T40 108/231 ms).
      * The reference one-shot is only ~282 ms long, so the end pitch uses the
      * fs/8 window that fits it rather than the fs/5 window used for the
@@ -1466,12 +1466,13 @@ static int command_instruments(const char *dir)
     } else {
         ok("the bass tom lasts about as long as the measured one-shot");
     }
-    /* Tom-tom: the same engine at the higher switch position, calibrated to a
-     * factory tom-tom capture. The attack starts near 232 Hz and settles near
-     * 192 Hz (222 -> 192 Hz by this method). The reference's two-mode beating
-     * dips to ~172 Hz in its nulls, but its energy sits mostly in the
-     * 200-800 Hz band, so the smooth body is tuned to the upper mode. Its
-     * overall body decay (20 ms RMS envelope) matches the bass tom, so it
+    /* Tom-tom: the same engine at the higher switch position, calibrated to an
+     * Electric Druid tom-tom capture. The attack starts near 232 Hz and
+     * settles near 192 Hz (222 -> 192 Hz by this method). The reference's
+     * two-mode beating dips to ~172 Hz in its nulls, but its energy sits
+     * mostly in the 200-800 Hz band, so the smooth body is tuned to the
+     * upper mode. Its overall body decay (20 ms RMS envelope) matches the
+     * bass tom, so it
      * keeps the shared-rate envelope and end gate. */
     voice_envelope_marks(tom_tom, tom_frames, fs, 2u, &peak, &t20, &t40,
                          &duration);

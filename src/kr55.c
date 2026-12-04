@@ -401,7 +401,7 @@ void kr55_trigger(struct kr55_context_s *ctx, krypton_instr instr)
     }
     /* The hats need no release here: the board gives each hat its own dual-PNP
      * VCA off the shared Ring1 bus and sums both into one output stage, so
-     * hats fired together ring as one accent. The factory patterns decode both
+     * hats fired together ring as one accent. The hardware patterns decode both
      * hats on some steps and their charts transcribe both hits. Nothing on the
      * board feeds back into a closed hat's own envelope, so an open hit never
      * interrupts a closed hat's decay. */

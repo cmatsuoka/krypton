@@ -124,7 +124,7 @@ both instruments of the other mode. Low conga + high conga and bass tom + tom
 tom remain legal because they are the two separate channels in the same mode.
 The hats each have their own VCA off the shared Ring1 source and one summed
 output stage, so hats fired together ring as one accent — that is how the
-factory steps that decode both hats play, and their charts transcribe both
+hardware steps that decode both hats play, and their charts transcribe both
 hits. The one cross-voice path on the board is the open hat's flip-flop: a
 later closed hit releases a ringing open hat through its short fade, while an
 open hit never interrupts a closed hat's own decay. The decoded congas and

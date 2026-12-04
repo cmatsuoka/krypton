@@ -211,15 +211,15 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         (int32_t)(((int64_t)5000 * KR55_Q30_ONE) / 1000000), 20000u,
         Q16_PERCENT(12), KR55_Q16_ONE
     },
-    /* The high conga is calibrated to a factory high-conga capture: the body
-     * sweeps 176 -> 166 Hz (172.5 -> 166.5 Hz by the harness method) over a
-     * ~50 ms time constant. The one-shot's natural tail is still audible at
-     * its end, so the shared end gate closes at 0.5 % with a short release,
-     * bounding the voice at the captured ~281 ms (T20/T40 108/231 ms). The
-     * capture also has a short, brighter attack click than the low conga, so
-     * the high conga's noise attack is low-passed at 5 kHz, carries 24 %, and
-     * uses a 1 ms ramp (the low conga keeps its 700 Hz / 12 % / 2 ms soft
-     * thump). */
+    /* The high conga is calibrated to an Electric Druid high-conga capture:
+     * the body sweeps 176 -> 166 Hz (172.5 -> 166.5 Hz by the harness
+     * method) over a ~50 ms time constant. The one-shot's natural tail is
+     * still audible at its end, so the shared end gate closes at 0.5 % with
+     * a short release, bounding the voice at the captured ~281 ms (T20/T40
+     * 108/231 ms). The capture also has a short, brighter attack click than
+     * the low conga, so the high conga's noise attack is low-passed at
+     * 5 kHz, carries 24 %, and uses a 1 ms ramp (the low conga keeps its
+     * 700 Hz / 12 % / 2 ms soft thump). */
     [KRYPTON_INSTR_HIGH_CONGA] = {
         KR55_ENGINE_CONGA,
         176u, 166u, 50000u,
@@ -264,13 +264,14 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         .sub_ratio_q16 = (int32_t)(((int64_t)50 * KR55_Q16_ONE) / 100),
         .pitch_bend_us = 150000u
     },
-    /* The tom-tom is the same circuit and engine, calibrated to a factory
-     * tom-tom capture. The capture is not a clean tone: its ~200 Hz energy is
-     * a diffuse two-mode ring over a strong low bed, so the body is run at a
-     * low 4 % clip scale with an 8 % sub-octave at half the swept pitch
-     * (116 -> 96 Hz) to supply the missing under-100 Hz content. The bed is
-     * the shared red noise through an 80 Hz high-pass and a 350 Hz low-pass
-     * (fast 30 ms / slow 450 ms, 85/15 %), summed after the body clip. The
+    /* The tom-tom is the same circuit and engine, calibrated to an Electric
+     * Druid tom-tom capture. The capture is not a clean tone: its ~200 Hz
+     * energy is a diffuse two-mode ring over a strong low bed, so the body
+     * is run at a low 4 % clip scale with an 8 % sub-octave at half the
+     * swept pitch (116 -> 96 Hz) to supply the missing under-100 Hz content.
+     * The bed is the shared red noise through an 80 Hz high-pass and a
+     * 350 Hz low-pass (fast 30 ms / slow 450 ms, 85/15 %), summed after the
+     * body clip. The
      * end gate follows the louder of body and noise, so the bed sets the
      * ~726 ms audible end. The pitch still reads 221 -> 196 Hz by the harness
      * method, the reference's upper mode. */
