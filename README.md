@@ -44,6 +44,12 @@ constraint where the warnings exist (`-Wfloat-conversion
 -Wdouble-promotion` with `-Werror`). The archive and the test harness are
 built at the repository root; intermediates land in `build/`.
 
+A soft-knee limiter is compiled into the output stage by default so
+master-boosted peaks are rounded before the Q15 rail instead of clipped. The
+feature is included when `KRYPTON_OUTPUT_LIMITER` is defined; the Makefile
+defines it by default. Remove that definition from the Makefile to build the
+plain hard clamp. The two guard bits are present either way.
+
 `krypton_test` modes include `--api` (every public entry point, the MIDI note
 map, range clamping, reset-to-default and the pattern view), `--instruments`
 (every voice rendered and measured), `--rhythms` (all 48 main patterns plus

@@ -15,6 +15,8 @@ AR      ?= ar
 RANLIB  ?= ranlib
 OPT     ?= -Os
 HOT_OPT ?= -O2
+# Soft-knee output limiter. Remove this definition to build the plain hard
+# clamp instead.
 
 CSTD     := -std=c99
 WARN     := -Wall -Wextra -Werror
@@ -37,8 +39,9 @@ NO_UNWIND := $(shell $(CC) -fno-asynchronous-unwind-tables -fno-unwind-tables \
 	-Werror -E -x c /dev/null >/dev/null 2>&1 && \
 	echo "-fno-asynchronous-unwind-tables -fno-unwind-tables")
 
-BASE_CFLAGS      := $(CSTD) $(WARN) $(OPT) $(FLOAT_WARN) $(NO_UNWIND) $(INCLUDES) $(CFLAGS) -MMD -MP
-BASE_TEST_CFLAGS := $(CSTD) $(WARN) $(OPT) $(NO_UNWIND) $(INCLUDES) $(CFLAGS) -MMD -MP
+FEATURE_DEFS     := -DKRYPTON_OUTPUT_LIMITER
+BASE_CFLAGS      := $(CSTD) $(WARN) $(OPT) $(FLOAT_WARN) $(NO_UNWIND) $(INCLUDES) $(FEATURE_DEFS) $(CFLAGS) -MMD -MP
+BASE_TEST_CFLAGS := $(CSTD) $(WARN) $(OPT) $(NO_UNWIND) $(INCLUDES) $(FEATURE_DEFS) $(CFLAGS) -MMD -MP
 
 LIB_CFLAGS  := $(BASE_CFLAGS)
 TEST_CFLAGS := $(BASE_TEST_CFLAGS)

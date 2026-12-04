@@ -292,15 +292,21 @@ int krypton_get_pattern_view(const krypton_context ctx,
 
 /* Set the master volume, applied to the summed group mix. The argument is a
  * Q16 linear gain in the range 0..4 (0..262144); 1.0 is the default. Zero is
- * silence. Values outside the range are clamped. The master is not a
- * waveshaper: the mix saturates once at the Q31 -> Q15 output conversion. */
+ * silence. Values outside the range are clamped. The master is linear below
+ * the limiter knee; above it a soft-knee limiter rounds the boosted peaks and
+ * a final Q15 clamp prevents wrap. The limiter is included when
+ * KRYPTON_OUTPUT_LIMITER is defined; the Makefile defines it by default.
+ * Remove that definition to get the plain hard clamp. Two guard bits (a
+ * divide by four) leave headroom for the legal simultaneous voices before the
+ * limiter. */
 void krypton_set_master_volume(krypton_context ctx, int32_t volume_q16);
 
-/* Set one panel group volume. The argument is a Q16 linear gain in the range
- * 0..4 (0..262144); 1.0 is the default. Zero silences every voice in the
- * group. The fader writes every instrument its group carries, so this call
- * and krypton_set_instr_gain() drive the same stored levels. An invalid group
- * is ignored. */
+/* Set one panel group volume. The argument is a Q16 linear attenuator in the
+ * range 0..1 (0..65536), matching a hardware fader; 1.0 is the default. Zero
+ * silences every voice in the group. The fader writes every instrument its
+ * group carries, so this call and krypton_set_instr_gain() drive the same
+ * stored levels. Unlike the master, a group cannot boost. An invalid group is
+ * ignored. */
 void krypton_set_group_volume(krypton_context ctx, krypton_volume_group group,
                               int32_t volume_q16);
 
@@ -313,11 +319,12 @@ void krypton_set_group_volume(krypton_context ctx, krypton_volume_group group,
 void krypton_set_group_pan(krypton_context ctx, krypton_volume_group group,
                            int32_t pan_q16);
 
-/* Set the gain of one instrument. The argument is a Q16 linear gain in the
- * range 0..4 (0..262144); 1.0 is the default, zero is silence and values
+/* Set the gain of one instrument. The argument is a Q16 linear attenuator in
+ * the range 0..1 (0..65536); 1.0 is the default, zero is silence and values
  * outside the range are clamped. The panel's group faders forward to these
- * gains, so this is the level the instrument actually plays at. An instrument
- * outside the enumerated range is ignored. */
+ * gains, so this is the level the instrument actually plays at. Unlike the
+ * master, an instrument cannot boost. An instrument outside the enumerated
+ * range is ignored. */
 void krypton_set_instr_gain(krypton_context ctx, krypton_instr instr,
                             int32_t gain_q16);
 

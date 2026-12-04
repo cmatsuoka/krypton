@@ -2178,8 +2178,9 @@ static int command_mixer(void)
         int16_t *quiet = render_all_gains(loud_frames, fs, KR55_Q16_ONE,
                                           KR55_Q16_ONE);
         int16_t *loud = render_all_gains(loud_frames, fs, 4 * KR55_Q16_ONE,
-                                         4 * KR55_Q16_ONE);
+                                         KR55_Q16_ONE);
         size_t clipped = 0u;
+        size_t quiet_clipped = 0u;
         int wrapped = 0;
         size_t i;
 
@@ -2190,6 +2191,9 @@ static int command_mixer(void)
                 int16_t q = quiet[i * 2u];
                 int16_t l = loud[i * 2u];
 
+                if ((q == INT16_MAX) || (q == INT16_MIN)) {
+                    quiet_clipped++;
+                }
                 if ((q > 0) && (l < 0)) {
                     wrapped = 1;
                 }
@@ -2201,6 +2205,11 @@ static int command_mixer(void)
                 }
             }
 
+            if (quiet_clipped != 0u) {
+                fail("a unity-gain mix saturates instead of using headroom");
+            } else {
+                ok("a unity-gain mix keeps its headroom");
+            }
             if (wrapped) {
                 fail("a loud mix wraps instead of saturating");
             } else {
@@ -2220,6 +2229,38 @@ static int command_mixer(void)
         free(quiet);
         free(loud);
     }
+
+#if KR55_FX_LIMITER
+    {
+        static const struct {
+            int64_t sum_q31;
+            int expected;
+        } cases[] = {
+            { (int64_t)20000 << 18, 20000 },
+            { (int64_t)KR55_LIMIT_KNEE_Q15 << 18, KR55_LIMIT_KNEE_Q15 },
+            { (int64_t)32768 << 18, 31130 },
+            { (int64_t)40960 << 18, 32767 },
+            { (int64_t)400000 << 18, 32767 },
+            { -((int64_t)400000 << 18), -32768 }
+        };
+        struct kr55_mixer limiter;
+        size_t c;
+        int limiter_ok = 1;
+
+        kr55_mixer_init(&limiter);
+        for (c = 0u; c < sizeof(cases) / sizeof(cases[0]); c++) {
+            if (kr55_mixer_to_q15(&limiter, cases[c].sum_q31) !=
+                (int16_t)cases[c].expected) {
+                limiter_ok = 0;
+            }
+        }
+        if (limiter_ok == 0) {
+            fail("the soft-knee limiter does not follow its knee curve");
+        } else {
+            ok("the soft-knee limiter compresses into the rail");
+        }
+    }
+#endif
 
     {
         krypton_context ctx = krypton_create_context(fs);
@@ -3771,10 +3812,10 @@ static int command_api(void)
     }
     krypton_set_instr_gain(ctx, KRYPTON_INSTR_BASS_DRUM, 7 * 65536);
     if (internal->mixer.instr_gain_q16[KRYPTON_INSTR_BASS_DRUM] !=
-        4 * 65536) {
-        fail("an instrument gain was not clamped to 4.0");
+        65536) {
+        fail("an instrument gain was not clamped to 1.0");
     } else {
-        ok("an instrument gain clamps to 4.0");
+        ok("an instrument gain clamps to 1.0");
     }
     krypton_set_instr_gain(ctx, KRYPTON_INSTR_BASS_DRUM, 65536);
     krypton_set_instr_pan(ctx, (krypton_instr)99, 0);

@@ -230,9 +230,11 @@ The master scales the whole mix. The six `KRYPTON_VOLUME_GROUP_*` faders
 mirror the panel — bass drum; snare; cymbal; hi-hat; tom-tom/conga;
 rimshot/cowbell/claves — and write every instrument their group carries, so a
 group fader and `krypton_set_instr_gain()` drive the same stored level.
-Instrument gains run 0..4 (0..262144 in Q16) with 1.0 as the default and an
-invalid group or instrument ignored; zero is exact silence and gains above
-unity are headroom.
+Instrument and group gains run 0..1 (0..65536 in Q16) with 1.0 as the default
+and an invalid group or instrument ignored. They are attenuators, like the
+hardware faders, so zero is exact silence and they cannot boost. The master
+is the only gain that can exceed unity, up to 4.0, so a host can recover the
+guard-bit attenuation or add headroom; see the master volume section below.
 
 Instrument pan is a position 0..1 (0..65536), where 0 is hard left, 65536 is
 hard right and 32768 — the default for every instrument — is centre. The pan
@@ -254,9 +256,13 @@ faders forward to the gains, so there is exactly one stored level per voice.
 The per-voice synthesis levels (the resistor-weighted per-voice trims of the
 hardware's summing network, the shaper drives and the like) are internal DSP
 constants tuned against the reference renders; they are not public and cannot
-be set. There is deliberately no master soft clip: wave-shaping belongs to the
-voices, and the mix has a single saturation at the Q31→Q15 output conversion
-so loud renders clamp rather than wrap.
+be set. The output conversion reserves two guard bits: the channel sums are
+scaled down by four, leaving room for the measured ~2.6× peak of every legal
+simultaneous voice. A soft-knee limiter then starts at 0.80 of the Q15 rail
+and joins the rail with zero slope, so master-boosted peaks are rounded instead
+of clipped; a final Q15 clamp still prevents wrap. Define
+`KRYPTON_OUTPUT_LIMITER` to include the limiter; the Makefile does so by
+default. Remove that definition to restore the plain hard clamp.
 
 ## Pattern view
 

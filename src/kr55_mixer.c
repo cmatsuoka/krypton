@@ -6,18 +6,34 @@
  * snare drum; cymbal; hi-hat; tom-tom/conga; rim-shot/cow bell/claves. The
  * library stores one gain and one pan per instrument; a group fader writes
  * every instrument of its group, so the panel grouping and the
- * per-instrument settings cannot disagree. There is deliberately no master
- * soft clip; the only protection is the single Q31 -> Q15 saturation at the
- * output.
+ * per-instrument settings cannot disagree. Panel and per-instrument gains are
+ * attenuators; the master is the only boost stage.
+ *
+ * The output conversion reserves two guard bits. Up to ten voices can sound at
+ * once on the hardware (the congas and toms share two channels), and the
+ * measured worst-case mix peaks at about 2.6x full scale, so the channel sums
+ * are scaled down by four before the Q15 conversion. That lands the worst
+ * legal stack near 0.65 full scale. An optional soft-knee limiter (built in by
+ * default) then rounds boosted peaks before the final Q15 clamp, so the
+ * master's upper gain range does not hard-clip.
  */
 
 #include "kr55_internal.h"
 
-/* The panel controls run from silence to four times unity. The upper bound is
- * headroom, not a hardware position; unity is the default. Clamping here also
- * bounds the 64-bit accumulation: even the twelve voices at the maximum gain
- * stay well inside int64_t on both channels. */
-#define KR55_VOLUME_MAX_Q16 (4 * KR55_Q16_ONE)
+/* The panel and per-instrument gains are attenuators, matching the hardware
+ * faders: silence to unity. The master is the only boost stage, up to four
+ * times unity, so a host can recover the guard-bit attenuation. These bounds
+ * also keep the 64-bit accumulation far inside int64_t on both channels. */
+#define KR55_PANEL_MAX_Q16 KR55_Q16_ONE
+#define KR55_MASTER_MAX_Q16 (4 * KR55_Q16_ONE)
+
+/* Guard bits before the Q15 output conversion. Two bits cover four full-scale
+ * voices, or the ~2.6x measured worst-case mix of every legal simultaneous
+ * voice, with margin. The shift happens in int64_t so the guard bits survive
+ * instead of clipping at the int32 Q31 rail. */
+#define KR55_MIX_HEADROOM_BITS 2
+#define KR55_MIX_HEADROOM_SHIFT (16 + KR55_MIX_HEADROOM_BITS)
+#define KR55_MIX_HEADROOM_HALF ((int64_t)1 << (15 + KR55_MIX_HEADROOM_BITS))
 
 void kr55_mixer_init(struct kr55_mixer *mixer)
 {
@@ -35,7 +51,7 @@ void kr55_mixer_init(struct kr55_mixer *mixer)
 
 void kr55_mixer_set_master(struct kr55_mixer *mixer, int32_t volume_q16)
 {
-    mixer->master_q16 = kr55_clamp_i32(volume_q16, 0, KR55_VOLUME_MAX_Q16);
+    mixer->master_q16 = kr55_clamp_i32(volume_q16, 0, KR55_MASTER_MAX_Q16);
 }
 
 void kr55_mixer_set_instr_gain(struct kr55_mixer *mixer, krypton_instr instr,
@@ -45,7 +61,7 @@ void kr55_mixer_set_instr_gain(struct kr55_mixer *mixer, krypton_instr instr,
         return;
     }
     mixer->instr_gain_q16[instr] =
-        kr55_clamp_i32(gain_q16, 0, KR55_VOLUME_MAX_Q16);
+        kr55_clamp_i32(gain_q16, 0, KR55_PANEL_MAX_Q16);
     kr55_mixer_pan_coefficients(mixer->instr_gain_q16[instr],
                                 mixer->instr_pan_q16[instr],
                                 &mixer->coef_left_q25[instr],
@@ -141,8 +157,47 @@ void kr55_mixer_pan_coefficients(int32_t gain_q16, int32_t pan_q16,
     *right_q25 = (int32_t)(((int64_t)gain_q16 * (int64_t)pan_q16) >> 7);
 }
 
+#if KR55_FX_LIMITER
+/* Soft knee peak limiter in the Q15 output domain.
+ *
+ * Below the knee the value is unchanged. Above it the excess u over the knee
+ * follows y = T + u - u^2 / (4 S), where S is the distance from the knee to
+ * the rail. That curve leaves the knee with slope 1, reaches the rail at
+ * u = 2 S with slope 0, and is then held there. The guard bits can put the
+ * value far above the rail, so u is clamped to 2 S. The final narrow clamp
+ * below catches the exact top code. Sign selection, clamping and min/max are
+ * all mask arithmetic so the hot path has no limit branches. */
+static int64_t kr55_output_limit(int64_t value)
+{
+    int64_t mag = (value < 0) ? -value : value;
+    int64_t raw = mag - KR55_LIMIT_KNEE_Q15;
+    int64_t below = raw >> 63;
+    int64_t excess = raw & ~below;
+    int64_t over = (excess - KR55_LIMIT_CURVE_Q15) >> 63;
+    int64_t knee;
+
+    excess = (KR55_LIMIT_CURVE_Q15 & ~over) | (excess & over);
+    knee = KR55_LIMIT_KNEE_Q15 + excess -
+           ((excess * excess) / KR55_LIMIT_DEN_Q15);
+    mag = (knee & ~below) | (mag & below);
+    return (value < 0) ? -mag : mag;
+}
+#endif
+
 int16_t kr55_mixer_to_q15(const struct kr55_mixer *mixer, int64_t sum_q31)
 {
-    return (int16_t)kr55_q31_to_q15(
-        kr55_sat_i64_to_i32(kr55_mul_q31_gain(sum_q31, mixer->master_q16)));
+    int64_t scaled = kr55_mul_q31_gain(sum_q31, mixer->master_q16);
+    int64_t value =
+        (scaled + KR55_MIX_HEADROOM_HALF) >> KR55_MIX_HEADROOM_SHIFT;
+
+#if KR55_FX_LIMITER
+    value = kr55_output_limit(value);
+#endif
+
+    /* Clamp with conditional moves rather than jumps. The guard-bit shift is
+     * inside the conversion, so this is the whole 64-bit -> Q15 stage; only
+     * the saturating narrow remains and both edges are branchless min/max. */
+    value = (value > 32767) ? 32767 : value;
+    value = (value < -32768) ? -32768 : value;
+    return (int16_t)value;
 }
