@@ -468,7 +468,10 @@ chart:
 - selecting a pattern while running keeps the playhead; a stopped selection
   starts at the first step, and the deferred form changes at the cycle wrap;
 - a later deferred selection replaces an earlier pending one, and a deferred
-  selection that matches the pattern already running clears the pending change.
+  selection that matches the pattern already running clears the pending change;
+- a variation change while a deferred selection is pending retargets that
+  selection's bank and takes effect with it at the cycle wrap; a retarget that
+  makes the pending selection match the running one clears it.
 
 ### Pattern discrepancies
 

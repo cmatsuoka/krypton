@@ -3231,6 +3231,63 @@ static int command_panel(void)
     } else {
         ok("the cycle wraps on the running pattern when pending is cleared");
     }
+
+    /* A variation change while a deferred selection is queued retargets that
+     * pending selection's bank instead of applying now and cancelling it. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    krypton_start((krypton_context)ctx);
+    tick_steps(ctx, 28u);
+    krypton_select_rhythms(
+        (krypton_context)ctx,
+        (uint32_t)button_bit(KRYPTON_GROUP_16_DISCO_1_2_3) |
+            KRYPTON_APPLY_NEXT_CYCLE,
+        KRYPTON_VARIATION_A);
+    krypton_set_variation((krypton_context)ctx, KRYPTON_VARIATION_C);
+    if ((ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_A) ||
+        (ctx->sequencer.pending_valid == 0u) ||
+        (ctx->sequencer.pending_variation != (uint8_t)KRYPTON_VARIATION_C)) {
+        fail("a variation change did not retarget the pending selection");
+    } else {
+        ok("a variation change retargets a pending deferred selection");
+    }
+    tick_steps(ctx, 4u);
+    if ((ctx->sequencer.pending_valid != 0u) ||
+        (ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_C) ||
+        (ctx->sequencer.step != 0u)) {
+        fail("the retargeted selection did not take over at the wrap");
+    } else {
+        ok("the retargeted selection takes over at the wrap");
+    }
+
+    /* Retargeting can make the pending selection match the running one, which
+     * drops the pending change just like an identical deferred call does. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_B);
+    krypton_start((krypton_context)ctx);
+    tick_steps(ctx, 28u);
+    krypton_select_rhythms(
+        (krypton_context)ctx,
+        (uint32_t)button_bit(KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE) |
+            KRYPTON_APPLY_NEXT_CYCLE,
+        KRYPTON_VARIATION_C);
+    krypton_set_variation((krypton_context)ctx, KRYPTON_VARIATION_B);
+    if (ctx->sequencer.pending_valid != 0u) {
+        fail("a variation retarget did not clear a now-matching pending one");
+    } else {
+        ok("a variation retarget clears a now-matching pending one");
+    }
+    tick_steps(ctx, 4u);
+    if ((ctx->sequencer.pending_valid != 0u) ||
+        (ctx->sequencer.group !=
+         (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE) ||
+        (ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_B) ||
+        (ctx->sequencer.step != 0u)) {
+        fail("the retargeted-to-matching pending change still applied");
+    } else {
+        ok("the wrap keeps the running variation when a retarget clears it");
+    }
     krypton_stop((krypton_context)ctx);
 
     free(ctx);

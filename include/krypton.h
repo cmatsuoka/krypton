@@ -226,8 +226,10 @@ void krypton_select_rhythms(krypton_context ctx, uint32_t group_buttons,
 
 /* Switch the A/B/C variation bank of the selected group without restarting the
  * playhead. The new bank takes over at the current step, as the hardware's
- * bank address lines do. An invalid variation, or a bank with no pattern, is
- * ignored. */
+ * bank address lines do. While a deferred selection from
+ * krypton_select_rhythms() is pending, the change is folded into that pending
+ * selection instead and takes effect with it at the cycle wrap. An invalid
+ * variation, or a bank with no pattern, is ignored. */
 void krypton_set_variation(krypton_context ctx, krypton_variation variation);
 
 /* Start the selected pattern at its first step. The clock advances while

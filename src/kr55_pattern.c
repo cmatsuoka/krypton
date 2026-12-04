@@ -599,14 +599,41 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
         return;
     }
     seq = &ctx->sequencer;
+
+    /* A queued deferred selection owns the next cycle: retarget its bank
+     * instead of applying the change now, so the variation switches together
+     * with the pending selection at the wrap. If the retargeted selection
+     * becomes identical to the one already running, the pending change is
+     * dropped just as it is when the deferred call itself matches. Pending
+     * only exists while the clock runs; the running check makes that
+     * invariant local, so a stopped call falls through to the immediate
+     * change below, which clears any stale pending state with it. */
+    if ((seq->pending_valid != 0u) && (seq->running != 0u)) {
+        uint8_t group;
+        uint8_t meter;
+        uint8_t swing_auto;
+
+        resolve_selection(seq->pending_buttons, &group, &meter, &swing_auto);
+        if (kr55_pattern_lookup(group, variation) == 0) {
+            return;
+        }
+        seq->pending_variation = variation;
+        seq->pending_valid =
+            ((group != seq->group) || (variation != seq->variation) ||
+             (meter != seq->meter) || (swing_auto != seq->swing_auto))
+                ? 1u
+                : 0u;
+        return;
+    }
+
     pattern = kr55_pattern_lookup(seq->group, variation);
     if (pattern == 0) {
         return;
     }
 
     /* The bank address lines change in place: no playhead reset. If the new
-     * pattern is shorter, wrap the current step into it. An immediate bank
-     * change cancels a deferred selection, like any other immediate change. */
+     * pattern is shorter, wrap the current step into it. Like any immediate
+     * change, it cancels a pending selection. */
     seq->pending_valid = 0u;
     seq->variation = variation;
     seq->pattern = pattern;

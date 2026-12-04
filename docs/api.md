@@ -183,7 +183,10 @@ together with `KRYPTON_APPLY_NEXT_CYCLE` to `krypton_select_rhythms()`.
 
 `krypton_set_variation()` changes the A/B/C bank without restarting the
 playhead, like the hardware's bank address lines; the new bank takes over at
-the current step.
+the current step. While a deferred selection is pending, the bank change is
+folded into that pending selection instead: it is not applied to the running
+pattern now, and the new bank takes over together with the deferred selection
+at the cycle wrap.
 
 - `krypton_start()` begins the selected pattern at its first step.
   Starting again while running restarts from the first step.
