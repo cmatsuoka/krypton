@@ -144,6 +144,15 @@ def format_row(label, steps, match, extra, missing):
             % (label, steps, compared, match, extra, missing, accuracy))
 
 
+# A 3/4 bar plays 12 of the 16 steps in each physical ROM bar. The step
+# counter skips addresses 23-20 and 7-4, giving this 24-step musical order.
+TRIPLE_ADDRESSES = (
+    list(range(31, 23, -1)) + list(range(19, 15, -1)) +
+    list(range(15, 11, -1)) + list(range(11, 7, -1)) +
+    list(range(3, -1, -1))
+)
+
+
 def rom_check(rom_path, patterns):
     """Check every library pattern against the mask-ROM image."""
     with open(rom_path, 'rb') as handle:
@@ -171,8 +180,12 @@ def rom_check(rom_path, patterns):
         else:
             for bank in (1, 2, 3):
                 base = bank * 512 + group * 32
-                candidates.append(bytes(rom[base + (31 - p)]
-                                        for p in range(steps)))
+                if steps == 24:
+                    candidates.append(bytes(rom[base + a]
+                                            for a in TRIPLE_ADDRESSES))
+                else:
+                    candidates.append(bytes(rom[base + (31 - p)]
+                                            for p in range(steps)))
         if pattern['bytes'] not in candidates:
             problems.append('%s %s: no matching ROM window' % (panel, slot))
     return problems

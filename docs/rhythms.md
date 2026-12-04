@@ -33,9 +33,10 @@ library exposes that as a bit mask: bit `n` is the button of group `n + 1`.
 
 The special beat buttons modify the group that wins the selection:
 
-- `WALTZ` or `BALLAD` combined with another group forces triple time. The main
-  pattern is cut to its first 24 steps, which is the hardware's early reset of
-  the 32-step counter.
+- `WALTZ` or `BALLAD` combined with another group forces triple time. A 3/4
+  bar uses 12 of the 16 steps in each physical ROM bar, so the hardware reads
+  the main pattern in the order 31-24, 19-16, 15-12, 11-8, 3-0 (skipping
+  addresses 23-20 and 7-4), which is its early reset of the step counter.
 - `5/4` combined with another group forces five-four. The main pattern is cut
   to its first 20 steps, and the intro and fill-in become one curve so the left
   lamp stays on.
@@ -74,7 +75,9 @@ straight duration and the clock does not drift.
 The ROM stores one byte per step, addressed by `step + 32·group + 512·bank`,
 with active-low data (`0` fires a voice). The step counter counts down, so
 musical step `p` is address `31 − p`. Variation banks map to the three panel
-variations; bank 0 holds the intro and fill-in. Bits 0–5 are Bass Drum, Snare,
+variations; bank 0 holds the intro and fill-in. In 3/4 each physical 16-step
+bar plays 12 steps, skipping addresses 23-20 and 7-4, so a 3/4 pattern reads
+addresses 31-24, 19-16, 15-12, 11-8, 3-0. Bits 0–5 are Bass Drum, Snare,
 Cymbal, Hi-Hat 1, Hi-Hat 2 and Low Conga/Bass Tom. Bits 6–7 are multiplexed to
 High Conga/Tom, Rim-Shot, Cow Bell and Claves according to each group's
 instrument-select lines. All columns play at the same level; there is no
@@ -88,26 +91,26 @@ accent track.
 ### Waltz
 
 ```
-BD  O---------------O-------
-SD  ----O-------O-------O---
-CY  O---O-------O---O---O---
+BD  O-----------O-----------
+SD  ----O---O-------O---O---
+CY  O---O---O---O---O---O---
 ```
 
 ### Jazz Waltz
 
 ```
-BD  O---------------O-------
-SD  ----O-------O-----O-----
-CY  O---O--O----O---O---O--O
+BD  O-----------O-------O---
+SD  ----O---O-----O-----O---
+CY  O---O--OO---O---O--OO---
 ```
 
 ### Rock Waltz
 
 ```
-BD  O---------------O-------
-SD  ----O-------O-------O---
+BD  O-----------O---------O-
+SD  ----O---O-------O---O---
 CY  O-----------------------
-HH1 O-O-O-O-----O-O-O-O-O-O-
+HH1 O-O-O-O-O-O-O-O-O-O-O-O-
 ```
 
 ### Intro / Fill-in

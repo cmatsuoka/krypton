@@ -348,9 +348,9 @@ library does not fire; `compared` is their sum plus `match`, so
 
 | Rhythm | Steps | compared | match | extra | missing | accuracy |
 |---|---:|---:|---:|---:|---:|---:|
-| 1. Waltz | 24 | 10 | 10 | 0 | 0 | 100.0% |
-| 1. Jazz Waltz | 24 | 12 | 12 | 0 | 0 | 100.0% |
-| 1. Rock Waltz | 24 | 16 | 16 | 0 | 0 | 100.0% |
+| 1. Waltz | 24 | 12 | 12 | 0 | 0 | 100.0% |
+| 1. Jazz Waltz | 24 | 15 | 15 | 0 | 0 | 100.0% |
+| 1. Rock Waltz | 24 | 20 | 20 | 0 | 0 | 100.0% |
 | 2. Ballad 1 | 32 | 19 | 19 | 0 | 0 | 100.0% |
 | 2. Ballad 2 | 32 | 19 | 19 | 0 | 0 | 100.0% |
 | 2. Ballad 3 | 32 | 18 | 18 | 0 | 0 | 100.0% |
@@ -422,8 +422,10 @@ library does not fire; `compared` is their sum plus `match`, so
 
 Every library pattern was also matched byte for byte against the
 mask-ROM image. A main pattern occupies one of its group's three
-32-byte variation blocks in banks 3, 2 and 1; the 3/4 blocks use
-addresses 8-31 and the 5/4 blocks addresses 12-31. The intro and
+32-byte variation blocks in banks 3, 2 and 1. A 3/4 bar uses 12 of
+the 16 steps in each physical ROM bar and skips addresses 23-20 and
+7-4, so a 3/4 pattern is read in the order 31-24, 19-16, 15-12,
+11-8, 3-0; 5/4 blocks use addresses 12-31. The intro and
 fill-in come from the lower and upper halves of bank 0 respectively
 (the 5/4 group uses the whole 20-step bank-0 window for both). Each
 pattern is stored in the library in the chart's A/B/C order, which is
@@ -433,7 +435,7 @@ the chart transcription as well as the library table.
 
 ### Analysis
 
-Across the 48 main rhythms, **1549 of 1549 compared hits match**:
+Across the 48 main rhythms, **1558 of 1558 compared hits match**:
 no extra or missing hits, and every A/B/C variation agrees with the
 chart. The 3/4 patterns use 24 steps and the 5/4 patterns 20; all
 other main patterns use the full two-bar 32-step grid.

@@ -3376,9 +3376,9 @@ static int command_api(void)
         { KRYPTON_NOTE_COWBELL, KRYPTON_INSTR_COWBELL, "cowbell" }
     };
     static const struct api_expected_row waltz_rows[] = {
-        { KRYPTON_INSTR_BASS_DRUM, "O---------------O-------" },
-        { KRYPTON_INSTR_SNARE, "----O-------O-------O---" },
-        { KRYPTON_INSTR_CYMBAL, "O---O-------O---O---O---" }
+        { KRYPTON_INSTR_BASS_DRUM, "O-----------O-----------" },
+        { KRYPTON_INSTR_SNARE, "----O---O-------O---O---" },
+        { KRYPTON_INSTR_CYMBAL, "O---O---O---O---O---O---" }
     };
     static const struct api_expected_row rumba_rows[] = {
         { KRYPTON_INSTR_BASS_DRUM, "O-------O---O---O-------O---O---" },
