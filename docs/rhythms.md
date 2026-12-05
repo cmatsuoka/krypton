@@ -62,10 +62,10 @@ regardless of the switch.
 
 Swing lengthens the first sixteenth of each pair and shortens the second by
 the same number of samples, so each pair keeps the exact straight duration and
-the clock does not drift. The control follows the panel's reverse-log taper:
-half travel gives the classic 2:1 long-short pair (about 66.7%), and full
-travel gives the 71:29 pair (about 2.45:1), with the off-beat sixteenth delayed
-by about 0.42 of a straight step.
+the clock does not drift. The control is a 17-point piecewise-linear
+approximation of the panel's reverse-log taper: half travel gives the classic
+2:1 long-short pair (about 66.7%), and full travel gives the 71:29 pair (about
+2.45:1), with the off-beat sixteenth delayed by about 0.42 of a straight step.
 
 ## Voice codes
 

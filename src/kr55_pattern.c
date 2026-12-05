@@ -18,9 +18,9 @@
  * the meter only changes how many steps make a measure. Swing lengthens the
  * first step of each pair and shortens the second by the same amount, so a
  * pair keeps the exact straight duration and the clock still does not drift.
- * The control approximates the panel's reverse-log taper with two linear
- * segments: half travel is the 2:1 triplet and full travel is the 71:29 pair
- * (about 2.45:1).
+ * The control approximates the panel's reverse-log taper with a 17-point
+ * piecewise-linear curve: half travel is the 2:1 triplet and full travel is
+ * the 71:29 pair (about 2.45:1).
  */
 
 #include <string.h>
@@ -79,31 +79,46 @@ static int swing_is_active(const struct kr55_sequencer *seq)
     return seq->group == (uint8_t)KRYPTON_GROUP_10_SWING;
 }
 
-/* The swing displacement as a fraction of a straight step, in Q16. The panel
- * uses a reverse-log pot, modelled with two linear segments: half travel
- * reaches the classic 2:1 triplet, where the off-beat is displaced by one
- * third of a step, and full travel reaches the 71:29 pair, where it is
- * displaced by 21/50 of a step. The displacement is a whole sample count so
- * the samples added to the first step are removed from the second and a pair
- * keeps its exact straight length. */
-#define KR55_SWING_MID_Q16 32768u
-#define KR55_SWING_TRIPLET_Q16 21845u /* floor(65536 / 3) */
-#define KR55_SWING_MAX_Q16 27525u     /* round(65536 * 21 / 50) */
+/* The swing displacement as a fraction of a straight step, in Q16. The panel's
+ * SWING BEAT pot is a reverse-log (C-taper) control, so its resistance rises
+ * steeply at first and then flattens. Model its resistance fraction as
+ * f(x) = log(1 + k*x) / log(1 + k), with k chosen so that half travel is the
+ * classic 2:1 triplet. The step-length ratio is 1 + (42/29)*f, so full travel
+ * is the 71:29 pair (about 2.45:1). The curve is sampled at 17 knob positions
+ * and linearly interpolated; only the 16 short segments are evaluated. The
+ * displacement is a whole sample count so the samples added to the first step
+ * are removed from the second and a pair keeps its exact straight length. */
+#define KR55_SWING_TABLE_SIZE 17u
+
+static const uint16_t kr55_swing_displacement_table[KR55_SWING_TABLE_SIZE] = {
+    0u, 6214u, 10409u, 13483u, 15861u, 17774u, 19356u, 20694u, 21845u,
+    22851u, 23739u, 24532u, 25246u, 25893u, 26483u, 27025u, 27525u
+};
 
 static uint32_t swing_displacement_q16(const struct kr55_sequencer *seq)
 {
+    uint32_t swing = seq->swing_q16;
+    uint32_t scaled;
+    uint32_t index;
+    uint32_t fraction;
     uint32_t displacement;
 
-    if (seq->swing_q16 <= KR55_SWING_MID_Q16) {
-        displacement = (uint32_t)(((uint64_t)seq->swing_q16 *
-                                   KR55_SWING_TRIPLET_Q16) /
-                                  KR55_SWING_MID_Q16);
-    } else {
-        displacement = KR55_SWING_TRIPLET_Q16;
-        displacement +=
-            (uint32_t)(((uint64_t)(seq->swing_q16 - KR55_SWING_MID_Q16) *
-                        (KR55_SWING_MAX_Q16 - KR55_SWING_TRIPLET_Q16)) /
-                       KR55_SWING_MID_Q16);
+    /* Keep the table index in bounds for any future writer of swing_q16
+     * that skips the public setter's clamp. */
+    if (swing > 65536u) {
+        swing = 65536u;
+    }
+
+    scaled = swing * (KR55_SWING_TABLE_SIZE - 1u);
+    index = scaled / 65536u;
+    fraction = scaled % 65536u;
+    displacement = kr55_swing_displacement_table[index];
+
+    if ((index + 1u) < KR55_SWING_TABLE_SIZE) {
+        uint32_t next = kr55_swing_displacement_table[index + 1u];
+
+        displacement += (uint32_t)(
+            ((uint64_t)(next - displacement) * fraction + 32768u) / 65536u);
     }
     return displacement;
 }
