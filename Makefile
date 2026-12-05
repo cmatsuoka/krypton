@@ -109,6 +109,7 @@ check: $(TEST) $(EXAMPLE)
 	./$(TEST) --body
 	./$(TEST) --instruments $(BUILD)
 	./$(TEST) --hats
+	./$(TEST) --simultaneous
 	./$(TEST) --mixer
 	./$(TEST) --silence $(BUILD)/silence.wav
 	./$(TEST) --rhythm $(BUILD)/rumba.wav

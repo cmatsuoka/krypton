@@ -17,6 +17,7 @@
  *   --mixer             verify the group and instrument gains, the pans, the
  *                       master volume, output saturation and centre delivery
  *   --silence [path]    render silence, check it, and write a WAV file
+ *   --simultaneous      verify the conga/tom and hat simultaneous-voice rules
  *   --rhythm [path]     check and render two bars of the Rumba pattern
  *   --intro-fill [path] render intro, normal Rumba and a fill-in
  *   --panel             verify the panel priority, beat and swing rules
@@ -2514,6 +2515,115 @@ static int command_hats(void)
     return failures == 0 ? 0 : 1;
 }
 
+/* The conga/tom sheet has two separate Bridged-T voices. The c line switches
+ * each side between its conga and tom tuning, but the low and high sides have
+ * their own trigger pins and can ring together. Check the same-step pairs, the
+ * order independence, the cross-mode release and the same-frame hats. */
+static int command_simultaneous(void)
+{
+    const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
+    const size_t frames = (size_t)fs / 100u;
+    krypton_context handle = krypton_create_context(fs);
+    struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+    int16_t *buf;
+
+    if (ctx == 0) {
+        fail("could not create the simultaneous-voice context");
+        return 1;
+    }
+    buf = (int16_t *)malloc(frames * 2u * sizeof(int16_t));
+    if (buf == 0) {
+        fail("out of memory in the simultaneous-voice check");
+        krypton_destroy_context(handle);
+        return 1;
+    }
+
+    krypton_trigger(handle, KRYPTON_INSTR_LOW_CONGA, 127u);
+    krypton_trigger(handle, KRYPTON_INSTR_HIGH_CONGA, 127u);
+    krypton_process(handle, buf, frames);
+    if ((ctx->voices[KRYPTON_INSTR_LOW_CONGA].active == 0u) ||
+        (ctx->voices[KRYPTON_INSTR_HIGH_CONGA].active == 0u)) {
+        fail("a same-step low/high conga hit does not ring both voices");
+    } else {
+        ok("a same-step low/high conga hit rings both conga voices");
+    }
+
+    krypton_reset(handle);
+    krypton_trigger(handle, KRYPTON_INSTR_HIGH_CONGA, 127u);
+    krypton_trigger(handle, KRYPTON_INSTR_LOW_CONGA, 127u);
+    krypton_process(handle, buf, frames);
+    if ((ctx->voices[KRYPTON_INSTR_LOW_CONGA].active == 0u) ||
+        (ctx->voices[KRYPTON_INSTR_HIGH_CONGA].active == 0u)) {
+        fail("the conga pair depends on the trigger order");
+    } else {
+        ok("the low/high conga pair is order independent");
+    }
+
+    krypton_reset(handle);
+    krypton_trigger(handle, KRYPTON_INSTR_LOW_CONGA, 127u);
+    krypton_process(handle, buf, frames);
+    krypton_trigger(handle, KRYPTON_INSTR_HIGH_CONGA, 127u);
+    krypton_process(handle, buf, frames);
+    if ((ctx->voices[KRYPTON_INSTR_LOW_CONGA].active == 0u) ||
+        (ctx->voices[KRYPTON_INSTR_HIGH_CONGA].active == 0u)) {
+        fail("a high conga trigger cuts a ringing low conga");
+    } else {
+        ok("a high conga trigger leaves a ringing low conga alone");
+    }
+
+    krypton_reset(handle);
+    krypton_trigger(handle, KRYPTON_INSTR_BASS_TOM, 127u);
+    krypton_trigger(handle, KRYPTON_INSTR_TOM_TOM, 127u);
+    krypton_process(handle, buf, frames);
+    if ((ctx->voices[KRYPTON_INSTR_BASS_TOM].active == 0u) ||
+        (ctx->voices[KRYPTON_INSTR_TOM_TOM].active == 0u)) {
+        fail("a same-step bass/tom-tom hit does not ring both tom voices");
+    } else {
+        ok("a same-step bass/tom-tom hit rings both tom voices");
+    }
+
+    krypton_reset(handle);
+    krypton_trigger(handle, KRYPTON_INSTR_LOW_CONGA, 127u);
+    krypton_process(handle, buf, frames);
+    krypton_trigger(handle, KRYPTON_INSTR_BASS_TOM, 127u);
+    krypton_process(handle, buf, frames);
+    if ((ctx->voices[KRYPTON_INSTR_LOW_CONGA].active != 0u) ||
+        (ctx->voices[KRYPTON_INSTR_HIGH_CONGA].active != 0u) ||
+        (ctx->voices[KRYPTON_INSTR_BASS_TOM].active == 0u)) {
+        fail("a tom trigger does not release the conga mode");
+    } else {
+        ok("a tom trigger releases the conga mode");
+    }
+
+    krypton_reset(handle);
+    krypton_trigger(handle, KRYPTON_INSTR_BASS_TOM, 127u);
+    krypton_process(handle, buf, frames);
+    krypton_trigger(handle, KRYPTON_INSTR_HIGH_CONGA, 127u);
+    krypton_process(handle, buf, frames);
+    if ((ctx->voices[KRYPTON_INSTR_BASS_TOM].active != 0u) ||
+        (ctx->voices[KRYPTON_INSTR_TOM_TOM].active != 0u) ||
+        (ctx->voices[KRYPTON_INSTR_HIGH_CONGA].active == 0u)) {
+        fail("a conga trigger does not release the tom mode");
+    } else {
+        ok("a conga trigger releases the tom mode");
+    }
+
+    krypton_reset(handle);
+    krypton_trigger(handle, KRYPTON_INSTR_OPEN_HAT, 127u);
+    krypton_trigger(handle, KRYPTON_INSTR_CLOSED_HAT, 127u);
+    krypton_process(handle, buf, frames);
+    if ((ctx->voices[KRYPTON_INSTR_OPEN_HAT].active == 0u) ||
+        (ctx->voices[KRYPTON_INSTR_CLOSED_HAT].active == 0u)) {
+        fail("a same-frame open/closed hat hit does not ring both hats");
+    } else {
+        ok("a same-frame open/closed hat hit rings both hats");
+    }
+
+    free(buf);
+    krypton_destroy_context(handle);
+    return failures == 0 ? 0 : 1;
+}
+
 static int command_silence(const char *path)
 {
     krypton_context ctx = krypton_create_context(KRYPTON_DEFAULT_SAMPLE_RATE);
@@ -4461,6 +4571,8 @@ static void usage(const char *program)
            "  --instruments [dir] render and check the implemented voices\n"
            "                     (default dir: build)\n"
            "  --hats             confirm a closed-hat trigger cuts an open tail\n"
+           "  --simultaneous     verify the conga/tom and hat simultaneous-voice\n"
+           "                     rules\n"
            "  --mixer            verify the group and instrument gains, pans,\n"
            "                     master volume, output saturation and centre\n"
            "                     delivery\n"
@@ -4531,6 +4643,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(command, "--hats") == 0) {
         return command_hats();
+    }
+    if (strcmp(command, "--simultaneous") == 0) {
+        return command_simultaneous();
     }
     if (strcmp(command, "--mixer") == 0) {
         return command_mixer();

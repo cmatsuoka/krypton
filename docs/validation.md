@@ -553,6 +553,43 @@ chart:
   while Intro/Fill-in loops the intro alone; 5/4 gives the same one-bar loop
   either way.
 
+### Simultaneous instrument rules
+
+The trigger matrix and the voice sheets decide which voices can sound at the
+same time. The model follows the service schematic, not the common assumption
+that all four conga/tom voices share one oscillator:
+
+| Voices | Rule |
+|---|---|
+| Bass drum, snare, cymbal | Dedicated trigger and envelope paths; each can sound with any other voice. |
+| Closed / open hi-hat | Separate VCAs off Ring1. A closed trigger resets a ringing open hat; an open and a closed hit on the same frame leave both ringing. |
+| Low Conga / Bass Tom | One switched Bridged-T voice, selected by `c` (1 = Low Conga, 0 = Bass Tom); only one of the pair can ring. |
+| High Conga / Tom Tom | A second, separate switched Bridged-T voice; only one of the pair can ring. |
+| Low side + high side | Independent circuits with their own trigger pins, so Low Conga + High Conga and Bass Tom + Tom Tom can ring together, including a same-step hit. |
+| ROM bits 6/7 | The 4052 gives only High Conga + Rimshot (`a=0,b=0`), High Conga + Cowbell (`a=1,b=0`), High Conga + Claves (`a=0,b=1`) and Rimshot + Cowbell (`a=1,b=1`). The Rimshot + Claves and Cowbell + Claves pairings do not exist. |
+
+The Rumba pattern sets both the low-conga and high-conga bits on one step (the
+chart shows the two congas together). The conga/tom sheet gives the low and
+high sides separate trigger pins and separate Bridged-T circuits, and their
+body outputs meet at the common conga/tom output stage. Both voices therefore
+fire; neither trigger releases the other. The high conga is the brighter, more
+prominent partner in the mixed hit, but it does not gate the low conga. The low
+and high conga captures also overlap for their full tails when a later hit on
+one side arrives, so the model does not treat the pair as one voice. The two
+fundamentals are close and low, so the simultaneous hit beats and fuses into
+one perceived conga event even though both bodies ring.
+
+The congas also share one Q10 pink-noise attack sub-circuit, so the hardware
+produces a single slap transient for a same-step pair. The engine instead keeps
+a separately calibrated attack envelope on each conga, so its simultaneous hit
+has two attack bursts. That is a voice-synthesis approximation, not a
+difference in the trigger rules or in the pitched-body independence.
+
+`krypton_test --simultaneous` checks the same-step conga and tom pairs, their
+trigger-order independence, the cross-mode release, and the same-frame hat
+pair. `krypton_test --hats` checks that a later closed hit cuts a ringing open
+hat, and the ROM cross-check covers the bit-6/7 routing.
+
 ### Rhythm rule conformance
 
 The table collects the rhythm-engine rules introduced by the recent panel work
@@ -578,6 +615,12 @@ listed by `make check`.
 | 14 | From a stopped state with A/B/C released, Start/Stop alternates the intro and fill-in, while Intro/Fill-in loops the intro alone (the intro latch holds the counter reset). | this change | `kr55_pattern_start()` vs. `intro_loop` in `kr55_pattern_intro_fill()` / `advance_step()` | Yes |
 | 15 | In 5/4, where the intro and fill-in are the same curve and the counter resets every 20 steps, Start/Stop and Intro/Fill-in produce the same one-bar loop. | this change | 5/4 `fill = intro`, `bank_steps_for(FIVE_FOUR) = 20` | Yes |
 | 16 | The pattern view shows the bank 0 measure split (intro on the first measure, fill-in on the second) when no variation is latched. | this change | `kr55_pattern_step_voices_at()` used by `krypton_get_pattern_view()` | Yes |
+| 17 | Low Conga/Bass Tom and High Conga/Tom Tom are two independent switched Bridged-T voices; only the `c` mode line is common. | service schematic, conga/tom sheet | `is_conga()` / `is_tom()` in `kr55_trigger()` | Yes |
+| 18 | Low Conga + High Conga and Bass Tom + Tom Tom can sound together, including on the same step; a hit on one side does not release the other. | service schematic, conga/tom sheet | cross-mode release only; `krypton_test --simultaneous` | Yes |
+| 19 | The shared `c` line selects conga or tom for both sides, so a trigger in one mode releases the voices of the other mode. | service schematic, conga/tom sheet | `kr55_trigger()` | Yes |
+| 20 | The bass drum, snare and cymbal have independent trigger/envelope paths and can sound with any other voice. | service schematic, trigger matrix | no cross-voice release for these voices; `krypton_test --mixer` and `--simultaneous` | Yes |
+| 21 | A closed-hat trigger resets a ringing open hat, but the hats have separate VCAs and a same-frame open/closed pair rings both. | service schematic, cymbal/hi-hat sheet | `kr55_trigger()` and `kr55_voice_cut_open_hat()`; `krypton_test --hats` and `--simultaneous` | Yes, see note d |
+| 22 | ROM bits 6/7 have only the four 4052 pairings (High Conga + Rimshot, High Conga + Cowbell, High Conga + Claves, Rimshot + Cowbell); the other two pairings do not exist. | service schematic, trigger matrix | `kr55_pattern_step_voices_route()`; ROM cross-check | Yes |
 
 Note a: under a forced 3/4 or 6/8 meter (the only case where a stored 16-step
 intro/fill-in half is longer than one measure), a bank-0 half plays its first
@@ -600,6 +643,21 @@ instead of anything the hardware would read there. The combination is obscure
 and no reference describes it; this keeps the reads in bounds without
 speculating about the extra bank-0 addresses.
 
+Note c: the four conga/tom voices do not share one oscillator. The conga/tom
+sheet shows a low Bridged-T stage switched by `c` between Low Conga and Bass
+Tom and a second high stage switched between High Conga and Tom Tom, each with
+its own trigger pin. Low and high therefore ring independently; see
+[Simultaneous instrument rules](#simultaneous-instrument-rules). The model
+gives each conga its own attack envelope rather than the shared Q10 burst, so
+a same-step hit differs in attack texture but not in which voices fire.
+
+Note d: the same-frame open/closed hat result is a model reading of the
+set/reset pulse race. The schematic establishes that a later closed hit resets
+the open hat, which `krypton_test --hats` checks. Whether a closed and an open
+pulse arriving in the same frame leave the open hat ringing is not settled by
+the sheet alone; the model keeps both ringing, matching the charts that
+transcribe both hits, and `krypton_test --simultaneous` locks that choice in.
+
 ### Pattern discrepancies
 
 - **Patterns**: none. The 48 main rhythms and the 16 intro/fill-in figures
@@ -619,7 +677,8 @@ make check
 `build/open_hat.wav`, `build/low_conga.wav`, `build/high_conga.wav`,
 `build/bass_tom.wav`, `build/tom_tom.wav`, `build/cowbell.wav`,
 `build/rimshot.wav` and `build/claves.wav`, and `krypton_test --hats` checks
-the closed/open interaction. `krypton_test --panel` checks the panel
+the closed/open interaction. `krypton_test --simultaneous` checks the
+simultaneous conga/tom and hat rules. `krypton_test --panel` checks the panel
 combination, beat, swing and tempo rules, and `krypton_test --rhythms` checks
 that every main pattern, intro and fill-in table decodes and plays. The pattern
 tables are also checked against the chart with:

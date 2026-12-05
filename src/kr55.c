@@ -387,12 +387,13 @@ void kr55_trigger(struct kr55_context_s *ctx, krypton_instr instr)
         return;
     }
 
-    /* The two tom/conga channels are switched by one shared c line, so the
-     * machine is either in conga mode or in tom mode for both channels. A new
-     * trigger on either side releases the other mode, and the low/high pairs
-     * share their Bridged-T, so no two instruments on one channel can ring
-     * together. Bass tom + tom tom and low conga + high conga stay legal: they
-     * are the two separate channels in the same mode. */
+    /* The conga/tom sheet has two separate Bridged-T voices: the low side is
+     * switched by c between Low Conga and Bass Tom, the high side between
+     * High Conga and Tom Tom. Only the c mode line is common, so a selection
+     * is either all conga or all tom and a trigger in one mode releases the
+     * voices of the other mode. The low and high voices are independent
+     * circuits with their own trigger pins, so Low Conga + High Conga and
+     * Bass Tom + Tom Tom are legal together, including a same-step hit. */
     if (is_conga(instr)) {
         stop_voice(ctx, KRYPTON_INSTR_BASS_TOM);
         stop_voice(ctx, KRYPTON_INSTR_TOM_TOM);
