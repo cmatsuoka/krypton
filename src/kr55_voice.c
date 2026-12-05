@@ -200,16 +200,18 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
      * ~45 ms decay stage (the two stages share a rate and carry 90 % / 10 %
      * so they sum to a single exponential, as the measured sample does). A
      * short 700 Hz-low-passed noise burst is the conga's attack; it also
-     * carries the trigger bleed the hardware mixes into this voice. */
+     * carries the trigger bleed the hardware mixes into this voice. The
+     * default -3 dB level is folded into the existing body and attack gains,
+     * so it costs no extra per-sample work. */
     [KRYPTON_INSTR_LOW_CONGA] = {
         KR55_ENGINE_CONGA,
         154u, 131u, 60000u,
         160000u, 160000u, Q30_PERCENT(90), Q30_PERCENT(10), 2000u,
-        Q16_PERCENT(100),
+        (int32_t)(((int64_t)7071 * KR55_Q16_ONE) / 10000),
         2000u, 8000u, Q30_PERCENT(60), Q30_PERCENT(40),
         0u, 700u,
         (int32_t)(((int64_t)5000 * KR55_Q30_ONE) / 1000000), 20000u,
-        Q16_PERCENT(12), KR55_Q16_ONE
+        (int32_t)(((int64_t)849 * KR55_Q16_ONE) / 10000), KR55_Q16_ONE
     },
     /* The high conga is calibrated to an Electric Druid high-conga capture:
      * the body sweeps 176 -> 166 Hz (172.5 -> 166.5 Hz by the harness

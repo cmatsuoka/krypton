@@ -90,14 +90,16 @@ static const int32_t ring1_w_q30[3] = {
 #define RING1_NOISE_Q30 ((int32_t)(((int64_t)13000 * KR55_Q30_ONE) / 100000))
 
 /* Ring2: the cowbell pair, 716/3826 Hz on the recorded unit (nominal
- * 731/3946 Hz), mixed dry with its XOR. */
+ * 731/3946 Hz), mixed dry with its XOR. The fitted dry1/dry2/XOR weights are
+ * halved (the /200 denominators) for the cowbell's default -6 dB level; the
+ * gain lives here in generation, not in a per-sample output trim. */
 static const uint32_t ring2_hz[2] = { 716u, 3826u };
 
 static const uint32_t ring2_duty_pct[2] = { 45u, 43u };
 
-#define RING2_DRY1 ((int32_t)(((int64_t)22 * Q30_ONE_I64) / 100))
-#define RING2_DRY2 ((int32_t)(((int64_t)25 * Q30_ONE_I64) / 100))
-#define RING2_XOR  ((int32_t)(((int64_t)27 * Q30_ONE_I64) / 100))
+#define RING2_DRY1 ((int32_t)(((int64_t)22 * Q30_ONE_I64) / 200))
+#define RING2_DRY2 ((int32_t)(((int64_t)25 * Q30_ONE_I64) / 200))
+#define RING2_XOR  ((int32_t)(((int64_t)27 * Q30_ONE_I64) / 200))
 
 /* The base junction's IM branch runs at twice the rate; the antialias pair
  * below is designed for that doubled rate so its corner stays at the
