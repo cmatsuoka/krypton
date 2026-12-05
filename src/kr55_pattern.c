@@ -17,12 +17,14 @@
  * 15 * sample_rate / bpm samples, which is held as an exact whole plus
  * fractional sample count and handed out one sample at a time, so fractional
  * tempos do not drift. Every group, Ballad included, uses the same step clock;
- * the meter only changes how many steps make a measure. Swing lengthens the
- * first step of each pair and shortens the second by the same amount, so a
- * pair keeps the exact straight duration and the clock still does not drift.
- * The control approximates the panel's reverse-log taper with a 17-point
- * piecewise-linear curve: half travel is the 2:1 triplet and full travel is
- * the 71:29 pair (about 2.45:1).
+ * the meter only changes how many steps make a measure. Swing is an
+ * eighth-note feel on the sixteenth-note grid: the off-beat eighth of each
+ * four-step pair starts late, which lengthens the second sixteenth of the
+ * on-beat eighth and shortens the second sixteenth of the off-beat eighth by
+ * the same amount, so the pair keeps the exact straight duration and the
+ * clock still does not drift. The control approximates the panel's
+ * reverse-log taper with a 17-point piecewise-linear curve: half travel is
+ * the 2:1 triplet and full travel is the 71:29 pair (about 2.45:1).
  */
 
 #include <string.h>
@@ -82,15 +84,18 @@ static int swing_is_active(const struct kr55_sequencer *seq)
     return seq->swing_auto != 0u;
 }
 
-/* The swing displacement as a fraction of a straight step, in Q16. The panel's
+/* The swing displacement as a fraction of an eighth note, in Q16. The panel's
  * SWING BEAT pot is a reverse-log (C-taper) control, so its resistance rises
  * steeply at first and then flattens. Model its resistance fraction as
- * f(x) = log(1 + k*x) / log(1 + k), with k chosen so that half travel is the
- * classic 2:1 triplet. The step-length ratio is 1 + (42/29)*f, so full travel
- * is the 71:29 pair (about 2.45:1). The curve is sampled at 17 knob positions
+ * f(x) = log(1 + k*x) / log(1 + k), with k chosen so that half travel pushes
+ * the off-beat eighth far enough to make the classic 2:1 triplet. With the
+ * displacement a fraction q of an eighth note, the pair ratio is
+ * (1 + q) / (1 - q); the curve is built to reach q = 1/3 at half travel (the
+ * 2:1 triplet) and q = 21/50 at full travel, the 71:29 pair (about 2.45:1). The curve is sampled at 17 knob positions
  * and linearly interpolated; only the 16 short segments are evaluated. The
- * displacement is a whole sample count so the samples added to the first step
- * are removed from the second and a pair keeps its exact straight length. */
+ * displacement is a whole sample count so the samples added to the on-beat
+ * eighth are removed from the off-beat eighth and the pair keeps its exact
+ * straight length. */
 #define KR55_SWING_TABLE_SIZE 17u
 
 static const uint16_t kr55_swing_displacement_table[KR55_SWING_TABLE_SIZE] = {
@@ -127,9 +132,12 @@ static uint32_t swing_displacement_q16(const struct kr55_sequencer *seq)
 }
 
 /* Latch the whole-sample length of the step that is starting and hand the
- * accumulated sub-sample fraction one whole sample at a time. The first step
- * of a pair is lengthened and the second shortened when swing is active, by
- * the same displacement in samples. */
+ * accumulated sub-sample fraction one whole sample at a time. On the
+ * sixteenth-note grid the four steps of an eighth-note pair are the on-beat
+ * sixteenth, its second sixteenth, the off-beat sixteenth and its second
+ * sixteenth. Swing delays the off-beat eighth, lengthening step 1 and
+ * shortening step 3 by the same displacement so the pair keeps its straight
+ * length. */
 static void latch_step(struct kr55_sequencer *seq)
 {
     uint32_t length;
@@ -144,13 +152,14 @@ static void latch_step(struct kr55_sequencer *seq)
 
     if (swing_is_active(seq) != 0) {
         uint32_t displacement = (uint32_t)(
-            ((uint64_t)seq->step_whole * swing_displacement_q16(seq) + 32768u) /
-            65536u);
+            ((uint64_t)seq->step_whole * 2u * swing_displacement_q16(seq) +
+             32768u) / 65536u);
+        uint32_t phase = seq->step & 3u;
 
-        if ((seq->step & 1u) != 0u) {
-            length = (length > displacement) ? (length - displacement) : 1u;
-        } else {
+        if (phase == 1u) {
             length += displacement;
+        } else if (phase == 3u) {
+            length = (length > displacement) ? (length - displacement) : 1u;
         }
     }
 

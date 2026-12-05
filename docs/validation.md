@@ -536,8 +536,8 @@ chart:
 - `SWING ONLY` leaves a non-swing group straight, `ALL RHYTHMS` swings it, and
   the Swing group always swings; holding Swing with a group to its right
   selects that group with the swing amount applied;
-- half swing is the 2:1 triplet and full swing the 71:29 pair, with no change
-  to the pair length;
+- half swing is the 2:1 triplet and full swing the 71:29 pair of eighth notes,
+  with no change to the pair length;
 - 5/4 shares one intro/fill curve and keeps the left lamp on;
 - selecting a pattern while running keeps the playhead; a stopped selection
   starts at the first step, and the deferred form changes at the cycle wrap;
@@ -606,7 +606,7 @@ listed by `make check`.
 |---:|---|---|---|---|
 | 1 | A full fill-in is the closing bar of the phrase; the basic rhythm restarts at its first step afterwards, even when the fill was requested during the second measure. | `b4651e1` | `advance_step()` sets `return_step = 0` for a full fill | Yes |
 | 2 | The short intro tail (final quarter of the cycle: last eight steps in 4/4, last six in 3/4 or 6/8) resumes the main pattern on the following bar line, not at the earlier phase. | `b4651e1` | short-fill branch returns on the next bar line | Yes |
-| 3 | Swing reaches the classic 2:1 triplet at half travel and the panel's 71:29 maximum (about 2.45:1) at full travel, and each pair keeps its straight length so the clock does not drift. | `cf41541` | `swing_displacement_q16()` and the pair lengthen/shorten in `latch_step()` | Yes |
+| 3 | Swing is an eighth-note feel: it reaches the classic 2:1 triplet at half travel and the panel's 71:29 maximum (about 2.45:1) at full travel, and each eighth-note pair keeps its straight length so the clock does not drift. | `cf41541`; this change | `swing_displacement_q16()` and the on-beat/off-beat eighth lengthen/shorten in `latch_step()` | Yes |
 | 4 | The analog tempo drop at high swing is deliberately not modelled; the average step clock stays exact. | `cf41541` | no tempo change is applied with swing | Yes (intentional) |
 | 5 | The swing control is a 17-point piecewise-linear approximation of the panel's reverse-log taper, evaluated integer-only and clamped before the table lookup. | `718e9d0` | `kr55_swing_displacement_table[]` and the clamp in `swing_displacement_q16()` | Yes |
 | 6 | The sixteen group switches are one series chain, so the highest group number wins the ROM address (the manual's rightmost/upper cases). | `a33aa15`; Electric Druid | `priority_group()` | Yes |

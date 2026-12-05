@@ -2993,6 +2993,20 @@ static void tick_one_step(struct kr55_context_s *ctx)
              (ctx->sequencer.mode == mode));
 }
 
+/* Latch the lengths of the first four sixteenths after a fresh start. */
+static void measure_four_steps(struct kr55_context_s *ctx, unsigned int out[4])
+{
+    unsigned int i;
+
+    krypton_start((krypton_context)ctx);
+    for (i = 0u; i < 4u; i++) {
+        out[i] = ctx->sequencer.step_samples;
+        if (i < 3u) {
+            tick_one_step(ctx);
+        }
+    }
+}
+
 static void tick_steps(struct kr55_context_s *ctx, unsigned int count)
 {
     unsigned int i;
@@ -3013,10 +3027,10 @@ static int command_panel(void)
     struct kr55_context_s *ctx = context_new();
     uint16_t all_buttons = (uint16_t)((1u << KRYPTON_RHYTHM_GROUP_COUNT) - 1u);
     uint32_t rumba_whole;
-    unsigned int len_even;
-    unsigned int len_odd;
-    unsigned int straight_even;
-    unsigned int straight_odd;
+    unsigned int swung[4];
+    unsigned int straight[4];
+    unsigned int straight_first;
+    unsigned int straight_second;
     struct krypton_pattern_view view;
 
     kr55_init(ctx, 0);
@@ -3352,17 +3366,16 @@ static int command_panel(void)
     }
     krypton_set_tempo((krypton_context)ctx, 120u, 0u);
 
-    /* Swing lengthens the first step of each pair and shortens the second.
-     * In SWING_ONLY it leaves a non-swing group straight. */
+    /* Swing is an eighth-note feel: the four sixteenths [on, on, off, off]
+     * form a pair, and the off-beat eighth is delayed. In SWING_ONLY it
+     * leaves a non-swing group straight. */
     krypton_set_swing_mode((krypton_context)ctx, KRYPTON_SWING_ONLY);
     krypton_set_swing((krypton_context)ctx, 65536);
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
                         (uint8_t)KRYPTON_VARIATION_B);
-    krypton_start((krypton_context)ctx);
-    len_even = ctx->sequencer.step_samples;
-    tick_one_step(ctx);
-    len_odd = ctx->sequencer.step_samples;
-    if ((len_even > len_odd + 1u) || (len_odd > len_even + 1u)) {
+    measure_four_steps(ctx, swung);
+    if (((swung[0] + swung[1]) > (swung[2] + swung[3]) + 2u) ||
+        ((swung[2] + swung[3]) > (swung[0] + swung[1]) + 2u)) {
         fail("SWING ONLY swung a non-swing group");
     } else {
         ok("SWING ONLY leaves a non-swing group straight");
@@ -3371,11 +3384,8 @@ static int command_panel(void)
     krypton_set_swing_mode((krypton_context)ctx, KRYPTON_SWING_ALL_RHYTHMS);
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
                         (uint8_t)KRYPTON_VARIATION_B);
-    krypton_start((krypton_context)ctx);
-    len_even = ctx->sequencer.step_samples;
-    tick_one_step(ctx);
-    len_odd = ctx->sequencer.step_samples;
-    if ((len_even <= len_odd) || ((len_even - len_odd) < 100u)) {
+    measure_four_steps(ctx, swung);
+    if ((swung[0] + swung[1]) <= (swung[2] + swung[3])) {
         fail("ALL RHYTHMS did not swing a non-swing group");
     } else {
         ok("ALL RHYTHMS swings any group");
@@ -3384,11 +3394,8 @@ static int command_panel(void)
     krypton_set_swing_mode((krypton_context)ctx, KRYPTON_SWING_ONLY);
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_10_SWING,
                         (uint8_t)KRYPTON_VARIATION_A);
-    krypton_start((krypton_context)ctx);
-    len_even = ctx->sequencer.step_samples;
-    tick_one_step(ctx);
-    len_odd = ctx->sequencer.step_samples;
-    if ((len_even <= len_odd) || ((len_even - len_odd) < 100u)) {
+    measure_four_steps(ctx, swung);
+    if ((swung[0] + swung[1]) <= (swung[2] + swung[3])) {
         fail("SWING ONLY did not swing the Swing group");
     } else {
         ok("SWING ONLY swings the Swing group");
@@ -3408,51 +3415,46 @@ static int command_panel(void)
     } else {
         ok("Swing combined with a group to its right selects it with swing");
     }
-    krypton_start((krypton_context)ctx);
-    len_even = ctx->sequencer.step_samples;
-    tick_one_step(ctx);
-    len_odd = ctx->sequencer.step_samples;
-    if ((len_even <= len_odd) || ((len_even - len_odd) < 100u)) {
+    measure_four_steps(ctx, swung);
+    if ((swung[0] + swung[1]) <= (swung[2] + swung[3])) {
         fail("the Swing button did not apply the swing amount");
     } else {
         ok("the Swing button combination applies the swing amount");
     }
 
     /* The reverse-log control reaches the 2:1 triplet at half travel and the
-     * 71:29 pair at full travel (about 2.45:1), while a pair keeps its straight
-     * length. */
+     * 71:29 pair at full travel (about 2.45:1), while an eighth-note pair
+     * keeps its straight length. */
     krypton_set_swing_mode((krypton_context)ctx, KRYPTON_SWING_ALL_RHYTHMS);
     kr55_pattern_select_buttons(ctx,
                                 button_bit(KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE),
                                 (uint8_t)KRYPTON_VARIATION_B);
     krypton_set_swing((krypton_context)ctx, 0);
-    krypton_start((krypton_context)ctx);
-    straight_even = ctx->sequencer.step_samples;
-    tick_one_step(ctx);
-    straight_odd = ctx->sequencer.step_samples;
+    measure_four_steps(ctx, straight);
+    straight_first = straight[0] + straight[1];
+    straight_second = straight[2] + straight[3];
 
     krypton_set_swing((krypton_context)ctx, 32768);
-    krypton_start((krypton_context)ctx);
-    len_even = ctx->sequencer.step_samples;
-    tick_one_step(ctx);
-    len_odd = ctx->sequencer.step_samples;
-    if ((len_even + 1u < 2u * len_odd) || (len_even > 2u * len_odd + 1u) ||
-        ((len_even + len_odd) > (straight_even + straight_odd) + 1u) ||
-        ((straight_even + straight_odd) > (len_even + len_odd) + 1u)) {
+    measure_four_steps(ctx, swung);
+    if (((swung[0] + swung[1]) + 1u < 2u * (swung[2] + swung[3])) ||
+        ((swung[0] + swung[1]) > 2u * (swung[2] + swung[3]) + 1u) ||
+        ((swung[0] + swung[1] + swung[2] + swung[3]) >
+         (straight_first + straight_second) + 1u) ||
+        ((straight_first + straight_second) >
+         (swung[0] + swung[1] + swung[2] + swung[3]) + 1u)) {
         fail("half swing is not the 2:1 triplet with a straight pair length");
     } else {
         ok("half swing is the 2:1 triplet with a straight pair length");
     }
 
     krypton_set_swing((krypton_context)ctx, 65536);
-    krypton_start((krypton_context)ctx);
-    len_even = ctx->sequencer.step_samples;
-    tick_one_step(ctx);
-    len_odd = ctx->sequencer.step_samples;
-    if ((len_even * 100u < len_odd * 240u) ||
-        (len_even * 100u > len_odd * 250u) ||
-        ((len_even + len_odd) > (straight_even + straight_odd) + 1u) ||
-        ((straight_even + straight_odd) > (len_even + len_odd) + 1u)) {
+    measure_four_steps(ctx, swung);
+    if (((swung[0] + swung[1]) * 100u < (swung[2] + swung[3]) * 240u) ||
+        ((swung[0] + swung[1]) * 100u > (swung[2] + swung[3]) * 250u) ||
+        ((swung[0] + swung[1] + swung[2] + swung[3]) >
+         (straight_first + straight_second) + 1u) ||
+        ((straight_first + straight_second) >
+         (swung[0] + swung[1] + swung[2] + swung[3]) + 1u)) {
         fail("full swing is not the 71:29 pair with a straight pair length");
     } else {
         ok("full swing is the 71:29 pair with a straight pair length");

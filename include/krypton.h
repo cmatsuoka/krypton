@@ -302,13 +302,13 @@ unsigned int krypton_intro_fill_lamps(const krypton_context ctx);
 void krypton_set_tempo(krypton_context ctx, uint16_t bpm, uint16_t frac_q16);
 
 /* Set the swing amount in Q16. Zero is a straight sixteenth-note grid; 65536
- * is the maximum feel, a 71:29 long-short pair (about 2.45:1, with the
- * off-beat sixteenth delayed by about 0.42 of a straight step). The control
- * models the panel's reverse-log taper as a 17-point piecewise-linear
- * approximation: half travel reaches the classic 2:1 triplet. The pair keeps
- * its straight length, so the bar clock does not drift. Values above 65536 are
- * clamped to the maximum and negative values to zero. The result is applied
- * from the next step boundary. */
+ * is the maximum feel, a 71:29 long-short pair of eighth notes (about 2.45:1,
+ * with the off-beat eighth delayed by about 0.42 of a straight eighth note).
+ * The control models the panel's reverse-log taper as a 17-point
+ * piecewise-linear approximation: half travel reaches the classic 2:1
+ * triplet. The pair keeps its straight length, so the bar clock does not
+ * drift. Values above 65536 are clamped to the maximum and negative values to
+ * zero. The result is applied from the next step boundary. */
 void krypton_set_swing(krypton_context ctx, int32_t swing_q16);
 
 /* Select the Swing Beat switch position. The default is KRYPTON_SWING_ONLY.
