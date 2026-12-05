@@ -55,9 +55,11 @@ The `a`/`b`/`c` and `SWING` diodes connect to shared wired-OR buses, so every
 held button contributes its voice routing and swing even after it loses the
 ROM address. This is why Swing held with a higher button still applies swing,
 and why a lower button's `c` line can swap toms for congas while the winner's
-`a` line keeps the cowbell. Ballad alone is 6/8 and uses the same 24-step
-early-reset window as the 3/4 groups. It also runs on the same step clock as
-every other group; the chart's triplet feel is not a tempo change.
+`a` line keeps the cowbell. The pattern view resolves its voices through the
+same OR buses, so it shows the routing the hardware would actually fire, not
+just the winning group's stored route. Ballad alone is 6/8 and uses the same
+24-step early-reset window as the 3/4 groups. It also runs on the same step
+clock as every other group; the chart's triplet feel is not a tempo change.
 
 ## Swing
 
@@ -72,6 +74,8 @@ the clock does not drift. The control is a 17-point piecewise-linear
 approximation of the panel's reverse-log taper: half travel gives the classic
 2:1 long-short pair (about 66.7%), and full travel gives the 71:29 pair (about
 2.45:1), with the off-beat sixteenth delayed by about 0.42 of a straight step.
+The small analog tempo drop seen at high swing settings is deliberately not
+modeled, so the average tempo stays exact.
 
 ## Voice codes
 
