@@ -817,10 +817,13 @@ static void advance_step(struct kr55_context_s *ctx)
             next = 0u;
         }
 
-        /* A full fill-in replaces the next whole measure. It runs for the
-         * length of the fill curve in the ROM, and the main pattern resumes
-         * where the playhead would have reached, so the pattern keeps its
-         * phase even when a group's fill curve is not exactly one bar long. */
+        /* A full fill-in replaces the next whole measure and is the closing
+         * bar of the phrase: the basic rhythm always restarts at its first
+         * step afterwards. That is why a fill requested in the second measure
+         * starts at the next cycle's first measure and still returns to step
+         * zero instead of resuming on the second measure. The short intro
+         * tail is different: it fills the rest of the current measure and
+         * returns on the following bar line. */
         if ((seq->fill_pending != 0u) &&
             ((next % measure_steps(seq)) == 0u)) {
             seq->fill_pending = 0u;
@@ -828,8 +831,7 @@ static void advance_step(struct kr55_context_s *ctx)
             seq->active = seq->fill;
             seq->active_steps = seq->fill->steps;
             seq->step = 0u;
-            seq->return_step =
-                (uint8_t)((next + seq->fill->steps) % seq->steps);
+            seq->return_step = 0u;
             update_lamps(seq);
             return;
         }

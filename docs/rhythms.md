@@ -19,10 +19,13 @@ patterns are the A/B/C variations selected by the panel variation buttons.
 The two lamps above the Intro/Fill-in button report which curve a press will
 trigger. Stopped, the left (intro) lamp is lit and a press plays the group's
 intro, then continues into the main pattern. Running, the right (fill-in) lamp
-is lit and a press requests the fill-in, which replaces the next measure.
-During the last two beats of the second measure the left lamp lights again and
-a press plays the tail of the intro up to the bar line instead — the short
-fill — after which the main pattern resumes on the next measure.
+is lit and a press requests the fill-in, which replaces the next measure. A
+full fill-in is the closing bar of the phrase, so the basic rhythm restarts at
+its first step afterwards; a fill requested during the second measure starts
+on the next cycle's first measure and still returns to step one. During the
+last two beats of the second measure the left lamp lights again and a press
+plays the tail of the intro up to the bar line instead — the short fill —
+after which the main pattern resumes on the next bar line.
 
 ## Panel selection and beat
 

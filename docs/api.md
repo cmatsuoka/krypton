@@ -198,10 +198,13 @@ at the cycle wrap.
 the group's intro and continues into the main pattern (groups without a
 transcribed intro simply start the main pattern, and one without either does
 nothing). Running the main pattern, it requests the fill-in for the next
-measure; during the last two beats of the second measure the request plays
-the tail of the intro instead — the short fill — and the main pattern resumes
-on the next bar line. A press is ignored while an intro or fill is already
-playing.
+measure. A full fill-in is the closing bar of the phrase, so the basic rhythm
+always restarts at its first step afterwards; a fill requested during the
+second measure therefore starts on the next cycle's first measure and still
+returns to step one. During the last two beats of the second measure the
+request instead plays the tail of the intro — the short fill — and the main
+pattern resumes on the following bar line. A press is ignored while an intro
+or fill is already playing.
 
 `krypton_intro_fill_lamps()` returns the two control lamps as
 `KRYPTON_LAMP_INTRO` (left) and `KRYPTON_LAMP_FILL_IN` (right) bits. Stopped,

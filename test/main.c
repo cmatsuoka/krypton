@@ -3448,10 +3448,10 @@ static int command_intro_fill(const char *path)
     }
     tick_steps(internal, 16u);
     if ((internal->sequencer.mode != (uint8_t)KR55_MODE_MAIN) ||
-        (internal->sequencer.step != 16u)) {
-        fail("the late fill did not resume the main pattern in phase");
+        (internal->sequencer.step != 0u)) {
+        fail("the late fill did not restart the main pattern at step zero");
     } else {
-        ok("the late fill resumes the main pattern in phase");
+        ok("the late fill restarts the main pattern at step zero");
     }
 
     /* A full fill-in: request it early, and let it replace the next measure. */
@@ -3475,6 +3475,32 @@ static int command_intro_fill(const char *path)
         fail("the fill-in did not return to the main pattern");
     } else {
         ok("the fill-in returns to the main pattern");
+    }
+
+    /* A fill requested in the second measure starts on the next cycle's first
+     * measure and, as the closing bar of the phrase, still returns to step
+     * zero rather than resuming on the second measure. */
+    krypton_select_rhythm(ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                          KRYPTON_VARIATION_B);
+    krypton_start(ctx);
+    tick_steps(internal, 16u);
+    if (internal->sequencer.step != 16u) {
+        fail("the playhead did not reach the second measure");
+    }
+    krypton_intro_fill(ctx);
+    tick_steps(internal, 16u);
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_FILL) ||
+        (internal->sequencer.step != 0u)) {
+        fail("the second-measure fill did not start on the next cycle");
+    } else {
+        ok("the second-measure fill starts on the next cycle");
+    }
+    tick_steps(internal, 16u);
+    if ((internal->sequencer.mode != (uint8_t)KR55_MODE_MAIN) ||
+        (internal->sequencer.step != 0u)) {
+        fail("the second-measure fill did not restart at step zero");
+    } else {
+        ok("the second-measure fill restarts the basic rhythm at step zero");
     }
 
     /* An intro with no main pattern must stop cleanly instead of crashing. */
