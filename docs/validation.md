@@ -532,6 +532,8 @@ chart:
 - `SWING ONLY` leaves a non-swing group straight, `ALL RHYTHMS` swings it, and
   the Swing group always swings; holding Swing with a group to its right
   selects that group with the swing amount applied;
+- half swing is the 2:1 triplet and full swing the 71:29 pair, with no change
+  to the pair length;
 - 5/4 shares one intro/fill curve and keeps the left lamp on;
 - selecting a pattern while running keeps the playhead; a stopped selection
   starts at the first step, and the deferred form changes at the cycle wrap;

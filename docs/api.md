@@ -229,11 +229,13 @@ fractional tempos do not drift. The tempo sets one step clock for every
 rhythm group; the meter changes the measure length, not the clock.
 
 Swing is a Q16 amount from 0 (straight sixteenths) to 65536, the maximum
-feel: a 2:1 long-short pair, the off-beat sixteenth delayed by one third of a
-straight step. Values are clamped into 0..1. The switch position
-(`KRYPTON_SWING_ONLY`, `KRYPTON_SWING_ALL_RHYTHMS`) decides which patterns
-the amount applies to; a Swing-button combination always applies it for that
-selection.
+feel: a 71:29 long-short pair (about 2.45:1), with the off-beat sixteenth
+delayed by about 0.42 of a straight step. The control follows the panel's
+reverse-log taper, so half travel reaches the classic 2:1 triplet. The pair
+keeps its straight length, so the bar clock does not drift. Values are clamped
+into 0..1. The switch position (`KRYPTON_SWING_ONLY`,
+`KRYPTON_SWING_ALL_RHYTHMS`) decides which patterns the amount applies to; a
+Swing-button combination always applies it for that selection.
 
 ## Mixer
 

@@ -2900,6 +2900,8 @@ static int command_panel(void)
     uint32_t rumba_whole;
     unsigned int len_even;
     unsigned int len_odd;
+    unsigned int straight_even;
+    unsigned int straight_odd;
 
     kr55_init(ctx, 0);
 
@@ -3092,6 +3094,47 @@ static int command_panel(void)
     } else {
         ok("the Swing button combination applies the swing amount");
     }
+
+    /* The reverse-log control reaches the 2:1 triplet at half travel and the
+     * 71:29 pair at full travel (about 2.45:1), while a pair keeps its straight
+     * length. */
+    krypton_set_swing_mode((krypton_context)ctx, KRYPTON_SWING_ALL_RHYTHMS);
+    kr55_pattern_select_buttons(ctx,
+                                button_bit(KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE),
+                                (uint8_t)KRYPTON_VARIATION_B);
+    krypton_set_swing((krypton_context)ctx, 0);
+    krypton_start((krypton_context)ctx);
+    straight_even = ctx->sequencer.step_samples;
+    tick_one_step(ctx);
+    straight_odd = ctx->sequencer.step_samples;
+
+    krypton_set_swing((krypton_context)ctx, 32768);
+    krypton_start((krypton_context)ctx);
+    len_even = ctx->sequencer.step_samples;
+    tick_one_step(ctx);
+    len_odd = ctx->sequencer.step_samples;
+    if ((len_even + 1u < 2u * len_odd) || (len_even > 2u * len_odd + 1u) ||
+        ((len_even + len_odd) > (straight_even + straight_odd) + 1u) ||
+        ((straight_even + straight_odd) > (len_even + len_odd) + 1u)) {
+        fail("half swing is not the 2:1 triplet with a straight pair length");
+    } else {
+        ok("half swing is the 2:1 triplet with a straight pair length");
+    }
+
+    krypton_set_swing((krypton_context)ctx, 65536);
+    krypton_start((krypton_context)ctx);
+    len_even = ctx->sequencer.step_samples;
+    tick_one_step(ctx);
+    len_odd = ctx->sequencer.step_samples;
+    if ((len_even * 100u < len_odd * 240u) ||
+        (len_even * 100u > len_odd * 250u) ||
+        ((len_even + len_odd) > (straight_even + straight_odd) + 1u) ||
+        ((straight_even + straight_odd) > (len_even + len_odd) + 1u)) {
+        fail("full swing is not the 71:29 pair with a straight pair length");
+    } else {
+        ok("full swing is the 71:29 pair with a straight pair length");
+    }
+    krypton_set_swing((krypton_context)ctx, 0);
 
     /* 5/4 keeps the left lamp on, and the intro and fill-in are one curve. */
     kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_3_5_4,

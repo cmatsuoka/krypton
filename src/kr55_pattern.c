@@ -18,6 +18,9 @@
  * the meter only changes how many steps make a measure. Swing lengthens the
  * first step of each pair and shortens the second by the same amount, so a
  * pair keeps the exact straight duration and the clock still does not drift.
+ * The control approximates the panel's reverse-log taper with two linear
+ * segments: half travel is the 2:1 triplet and full travel is the 71:29 pair
+ * (about 2.45:1).
  */
 
 #include <string.h>
@@ -76,25 +79,39 @@ static int swing_is_active(const struct kr55_sequencer *seq)
     return seq->group == (uint8_t)KRYPTON_GROUP_10_SWING;
 }
 
-/* The swing displacement in whole samples. A full amount (65536) displaces
- * the off-beat sixteenth by one third of a straight step, giving the classic
- * 2:1 long-short pair. The displacement is a whole sample count so the extra
- * samples added to the first step are removed from the second and a pair keeps
- * its exact straight length. */
-static uint32_t swing_displacement(const struct kr55_sequencer *seq)
-{
-    uint64_t scaled;
+/* The swing displacement as a fraction of a straight step, in Q16. The panel
+ * uses a reverse-log pot, modelled with two linear segments: half travel
+ * reaches the classic 2:1 triplet, where the off-beat is displaced by one
+ * third of a step, and full travel reaches the 71:29 pair, where it is
+ * displaced by 21/50 of a step. The displacement is a whole sample count so
+ * the samples added to the first step are removed from the second and a pair
+ * keeps its exact straight length. */
+#define KR55_SWING_MID_Q16 32768u
+#define KR55_SWING_TRIPLET_Q16 21845u /* floor(65536 / 3) */
+#define KR55_SWING_MAX_Q16 27525u     /* round(65536 * 21 / 50) */
 
-    if (swing_is_active(seq) == 0) {
-        return 0u;
+static uint32_t swing_displacement_q16(const struct kr55_sequencer *seq)
+{
+    uint32_t displacement;
+
+    if (seq->swing_q16 <= KR55_SWING_MID_Q16) {
+        displacement = (uint32_t)(((uint64_t)seq->swing_q16 *
+                                   KR55_SWING_TRIPLET_Q16) /
+                                  KR55_SWING_MID_Q16);
+    } else {
+        displacement = KR55_SWING_TRIPLET_Q16;
+        displacement +=
+            (uint32_t)(((uint64_t)(seq->swing_q16 - KR55_SWING_MID_Q16) *
+                        (KR55_SWING_MAX_Q16 - KR55_SWING_TRIPLET_Q16)) /
+                       KR55_SWING_MID_Q16);
     }
-    scaled = (uint64_t)seq->step_whole * seq->swing_q16;
-    return (uint32_t)((scaled + (3u * 65536u) / 2u) / (3u * 65536u));
+    return displacement;
 }
 
 /* Latch the whole-sample length of the step that is starting and hand the
  * accumulated sub-sample fraction one whole sample at a time. The first step
- * of a pair is lengthened and the second shortened when swing is active. */
+ * of a pair is lengthened and the second shortened when swing is active, by
+ * the same displacement in samples. */
 static void latch_step(struct kr55_sequencer *seq)
 {
     uint32_t length;
@@ -108,7 +125,9 @@ static void latch_step(struct kr55_sequencer *seq)
     }
 
     if (swing_is_active(seq) != 0) {
-        uint32_t displacement = swing_displacement(seq);
+        uint32_t displacement = (uint32_t)(
+            ((uint64_t)seq->step_whole * swing_displacement_q16(seq) + 32768u) /
+            65536u);
 
         if ((seq->step & 1u) != 0u) {
             length = (length > displacement) ? (length - displacement) : 1u;
