@@ -545,7 +545,60 @@ chart:
   selection that matches the pattern already running clears the pending change;
 - a variation change while a deferred selection is pending retargets that
   selection's bank and takes effect with it at the cycle wrap; a retarget that
-  makes the pending selection match the running one clears it.
+  makes the pending selection match the running one clears it;
+- a zero rhythm mask falls back to Waltz in 3/4 with all routing lines low;
+- no A/B/C bank (`KRYPTON_VARIATION_NONE`) loops the group's intro and fill-in
+  over the meter's cycle, and the pattern view shows the same split;
+- from stopped with no A/B/C bank, Start/Stop alternates intro and fill-in
+  while Intro/Fill-in loops the intro alone; 5/4 gives the same one-bar loop
+  either way.
+
+### Rhythm rule conformance
+
+The table collects the rhythm-engine rules introduced by the recent panel work
+and records whether the implementation follows them. "Conformant" means the
+behaviour is implemented and covered by `krypton_test --panel` or another check
+listed by `make check`.
+
+| # | Rule | Source | Implementation | Conformant |
+|---:|---|---|---|---|
+| 1 | A full fill-in is the closing bar of the phrase; the basic rhythm restarts at its first step afterwards, even when the fill was requested during the second measure. | `b4651e1` | `advance_step()` sets `return_step = 0` for a full fill | Yes |
+| 2 | The short intro tail (final quarter of the cycle: last eight steps in 4/4, last six in 3/4 or 6/8) resumes the main pattern on the following bar line, not at the earlier phase. | `b4651e1` | short-fill branch returns on the next bar line | Yes |
+| 3 | Swing reaches the classic 2:1 triplet at half travel and the panel's 71:29 maximum (about 2.45:1) at full travel, and each pair keeps its straight length so the clock does not drift. | `cf41541` | `swing_displacement_q16()` and the pair lengthen/shorten in `latch_step()` | Yes |
+| 4 | The analog tempo drop at high swing is deliberately not modelled; the average step clock stays exact. | `cf41541` | no tempo change is applied with swing | Yes (intentional) |
+| 5 | The swing control is a 17-point piecewise-linear approximation of the panel's reverse-log taper, evaluated integer-only and clamped before the table lookup. | `718e9d0` | `kr55_swing_displacement_table[]` and the clamp in `swing_displacement_q16()` | Yes |
+| 6 | The sixteen group switches are one series chain, so the highest group number wins the ROM address (the manual's rightmost/upper cases). | `a33aa15` | `priority_group()` | Yes |
+| 7 | WALTZ and 5/4 have direct counter-reset contacts and force their shorter cycle even when a higher button wins the ROM address; BALLAD only forces 24 steps when it is the winner, and the shortest active reset wins. | `a33aa15` | `meter_for()` | Yes |
+| 8 | The `a`/`b`/`c` and `SWING` diodes are wired-OR, so every held button contributes voice routing and swing, not only the ROM winner. | `a33aa15` | `resolve_selection()` ORs the routes and sets `swing_auto` for every held Swing button | Yes |
+| 9 | A 32-step pattern forced to 3/4 reads the hardware address window, skipping the third beat of each physical bar, instead of truncating the first 24 contiguous steps. | `a33aa15` | `kr55_pattern_read_step()` and `kr55_triple_window[]` | Yes |
+| 10 | The wired-OR routes drive both step firing and the pattern view. | `a33aa15` | `fire_step()` / `kr55_pattern_step_voices_at()` | Yes |
+| 11 | With no rhythm button held, the pull-downs leave A5-A8 low, so the machine falls back to group 1 (Waltz), triple time (24 steps), all `a`/`b`/`c` lines low and no auto-swing. | this change | zero mask resolves through `priority_group()` / `meter_for()` in `apply_selection()` | Yes |
+| 12 | With no A/B/C button latched, the bank lines stay at `00` and the group's bank 0 intro/fill-in figures loop as the running pattern: 16+16 steps in 4/4, 12+12 in 3/4 or 6/8, and the shared 20-step curve in 5/4. | this change | `KRYPTON_VARIATION_NONE`, `bank_steps_for()`, `active_for_step()` | Yes, see note a |
+| 13 | With neither a rhythm nor an A/B/C button pressed, the Waltz intro and fill-in loop over the 24-step 3/4 cycle with toms and rimshot routing. | this change | rows 11 and 12 combined; `kr55_pattern_step_voices_at()` | Yes, see note a |
+| 14 | From a stopped state with A/B/C released, Start/Stop alternates the intro and fill-in, while Intro/Fill-in loops the intro alone (the intro latch holds the counter reset). | this change | `kr55_pattern_start()` vs. `intro_loop` in `kr55_pattern_intro_fill()` / `advance_step()` | Yes |
+| 15 | In 5/4, where the intro and fill-in are the same curve and the counter resets every 20 steps, Start/Stop and Intro/Fill-in produce the same one-bar loop. | this change | 5/4 `fill = intro`, `bank_steps_for(FIVE_FOUR) = 20` | Yes |
+| 16 | The pattern view shows the bank 0 measure split (intro on the first measure, fill-in on the second) when no variation is latched. | this change | `kr55_pattern_step_voices_at()` used by `krypton_get_pattern_view()` | Yes |
+
+Note a: under a forced 3/4 or 6/8 meter (the only case where a stored 16-step
+intro/fill-in half is longer than one measure), a bank-0 half plays its first
+12 **contiguous** steps, the way the A4 measure bit steps through the lower
+and upper halves of bank 0. The alternative reading — that the forced 3/4
+main-pattern window also applies to the bank-0 halves, so each half would play
+steps 0-7 and 12-15 and skip the third beat — is not verified against the ROM
+for bank 0; the main-pattern window (row 9) is byte-validated, the bank-0
+halves are not, and the manual only describes the 24-step Waltz loop. Rows 12
+and 13 are conformant with the implementation, but the step content of the
+3/4 bank-0 loop is an assumption, not a verified byte match. One consequence
+also applies outside bank 0: with Waltz held, a stopped Intro/Fill-in press or
+a full fill-in of a 4/4 group plays 12 steps instead of the stored 16, so the
+figure fits exactly one measure.
+
+Note b: when a 5/4 meter is forced on a group whose figure is shorter than 20
+steps (e.g. 5/4 held over a winning 4/4 group with no A/B/C bank), the last
+steps of the 20-step bank-0 cycle rerun the beginning of the shorter figure
+instead of anything the hardware would read there. The combination is obscure
+and no reference describes it; this keeps the reads in bounds without
+speculating about the extra bank-0 addresses.
 
 ### Pattern discrepancies
 

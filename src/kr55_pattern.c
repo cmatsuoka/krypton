@@ -60,6 +60,8 @@ static const struct kr55_group_route kr55_group_routes
 
 static void update_lamps(struct kr55_sequencer *seq);
 static void set_main_active(struct kr55_sequencer *seq, uint8_t step);
+static const struct kr55_pattern *active_for_step(
+    const struct kr55_sequencer *seq, uint8_t step);
 static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
                             uint8_t variation, uint8_t restart);
 
@@ -282,6 +284,20 @@ static uint8_t main_steps_for(const struct kr55_sequencer *seq,
     return steps;
 }
 
+/* The length of one bank-0 cycle. Bank 0 holds the group's intro in the lower
+ * half and its fill-in in the upper half, so the cycle follows the meter:
+ * two 4/4 measures (32), two 3/4 or 6/8 measures (24) or one 5/4 measure (20). */
+static uint8_t bank_steps_for(uint8_t meter)
+{
+    if (meter == (uint8_t)KR55_METER_FIVE_FOUR) {
+        return 20u;
+    }
+    if (meter == (uint8_t)KR55_METER_TRIPLE) {
+        return 24u;
+    }
+    return 32u;
+}
+
 /* The 16 switches are one series +5V chain, so the highest group number wins
  * the ROM address. The panel layout puts groups 9-16 in the upper row and
  * groups 1-8 below them, which covers the manual's rightmost/upper wording
@@ -374,7 +390,7 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
     uint32_t step_pos;
     uint8_t started;
 
-    if ((variation >= (uint8_t)KRYPTON_VARIATION_COUNT) || (buttons == 0u)) {
+    if (variation > (uint8_t)KRYPTON_VARIATION_NONE) {
         return;
     }
 
@@ -383,14 +399,25 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
     step_pos = seq->step_pos;
     started = seq->started;
 
+    /* A zero button mask is not "ignore": the group pull-downs leave A5-A8
+     * low, so the hardware falls back to group 1 (Waltz). priority_group()
+     * already returns group 0 for an empty mask. */
     resolve_selection(buttons, &sel);
     seq->group = sel.group;
     seq->variation = variation;
     seq->meter = sel.meter;
-    seq->pattern = kr55_pattern_lookup(sel.group, variation);
-    seq->steps = main_steps_for(seq, seq->pattern);
     seq->intro = kr55_pattern_intro(sel.group);
     seq->fill = kr55_pattern_fill(sel.group);
+
+    /* No A/B/C button latched leaves the bank lines at 00, so the selected
+     * group's intro/fill-in bank becomes the running pattern itself. */
+    if (variation == (uint8_t)KRYPTON_VARIATION_NONE) {
+        seq->pattern = 0;
+        seq->steps = (seq->intro != 0) ? bank_steps_for(sel.meter) : 0u;
+    } else {
+        seq->pattern = kr55_pattern_lookup(sel.group, variation);
+        seq->steps = main_steps_for(seq, seq->pattern);
+    }
 
     /* The 5/4 intro and fill-in are the same curve, so the left lamp can stay
      * on and either press plays that single curve. */
@@ -405,9 +432,9 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
     seq->route_b = sel.route_b;
     seq->route_c = sel.route_c;
 
-    set_main_active(seq, 0u);
     seq->fill_pending = 0u;
     seq->short_pending = 0u;
+    seq->intro_loop = 0u;
     seq->pending_valid = 0u;
 
     if ((was_running != 0u) && (restart == 0u)) {
@@ -419,7 +446,8 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
         } else {
             seq->step = 0u;
         }
-        seq->active = seq->pattern;
+        seq->mode = (uint8_t)KR55_MODE_MAIN;
+        seq->active = active_for_step(seq, seq->step);
         seq->active_steps = seq->steps;
         seq->step_pos = step_pos;
         seq->started = started;
@@ -427,7 +455,7 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
         /* A stopped selection, or a deferred selection landing on the cycle
          * wrap, starts at the first step. The wrap keeps the started flag
          * because the clock is already advancing into that step. */
-        seq->step = 0u;
+        set_main_active(seq, 0u);
         seq->step_pos = 0u;
         seq->started = (was_running != 0u) ? started : 0u;
     }
@@ -553,24 +581,100 @@ static uint8_t measure_steps(const struct kr55_sequencer *seq)
     return seq->steps;
 }
 
-/* Step where the short fill window opens: the third beat of the second
- * measure of a two-measure pattern. A beat is four sixteenths, so two beats
- * are eight steps and the window is the last eight steps of the pattern. The
+/* Step where the short fill window opens: the final quarter of a
+ * two-measure cycle. That is the last eight steps of a 32-step 4/4 pattern
+ * and the last six of a 24-step 3/4 or 6/8 pattern, so the intro tail replaces
+ * the closing two beats (three in 6/8 terms) and lands on the bar line. The
  * one-measure 5/4 pattern has no second measure and therefore no short fill;
  * the hardware keeps its intro and fill curve identical for that meter. */
 static uint8_t short_fill_start(const struct kr55_sequencer *seq)
 {
     if ((seq->steps == 32u) || (seq->steps == 24u)) {
-        return (uint8_t)(seq->steps - 8u);
+        return (uint8_t)(seq->steps - (seq->steps / 4u));
     }
     return seq->steps;
+}
+
+/* One measure of an intro or fill-in figure. The stored curve can be longer
+ * than the current meter's measure (the 16-step 4/4 intros under 3/4), in
+ * which case only the first measure is played: the first contiguous steps of
+ * the stored half, the way the A4 measure bit reads bank 0 (measure 1 = the
+ * lower half's low addresses). The alternative reading, that the forced 3/4
+ * main-pattern window also applies to the bank-0 halves, is not verified
+ * against the ROM; see docs/validation.md. */
+static uint8_t figure_measure_steps(const struct kr55_sequencer *seq,
+                                    const struct kr55_pattern *figure)
+{
+    uint8_t measure;
+
+    if (figure == 0) {
+        return 0u;
+    }
+    measure = measure_steps(seq);
+    if (measure == 0u) {
+        return figure->steps;
+    }
+    return (figure->steps < measure) ? figure->steps : measure;
+}
+
+static uint8_t intro_play_steps(const struct kr55_sequencer *seq)
+{
+    return figure_measure_steps(seq, seq->intro);
+}
+
+static uint8_t fill_play_steps(const struct kr55_sequencer *seq)
+{
+    return figure_measure_steps(seq, seq->fill);
+}
+
+/* The pattern that owns a step of the selected cycle. With a latched A/B/C
+ * variation that is always the main pattern. With no variation (bank 0) the
+ * lower half of the cycle is the intro and the upper half the fill-in; in 5/4
+ * the two figures are the same curve. */
+static const struct kr55_pattern *active_for_step(
+    const struct kr55_sequencer *seq, uint8_t step)
+{
+    uint8_t measure;
+
+    if (seq->variation != (uint8_t)KRYPTON_VARIATION_NONE) {
+        return seq->pattern;
+    }
+    if (seq->intro == 0) {
+        return 0;
+    }
+    measure = measure_steps(seq);
+    if ((measure != 0u) && (step >= measure) && (seq->fill != 0)) {
+        return seq->fill;
+    }
+    return seq->intro;
+}
+
+/* The bank-0 pattern and local step that own one step of the selected cycle:
+ * the intro over the first half of each measure split, the fill-in over the
+ * second. A figure shorter than the effective measure (a 12- or 16-step curve
+ * under a longer forced meter) repeats from its head, since the library has
+ * no bytes to stand in for the hardware's extra bank-0 addresses; this keeps
+ * the reads in bounds. */
+static const struct kr55_pattern *bank0_step(const struct kr55_sequencer *seq,
+                                             uint8_t step, uint8_t *local)
+{
+    uint8_t measure = measure_steps(seq);
+    const struct kr55_pattern *source = active_for_step(seq, step);
+
+    *local = (measure != 0u) ? (uint8_t)(step % measure) : step;
+    if ((source != 0) && (source->steps != 0u) &&
+        (*local >= source->steps)) {
+        *local = (uint8_t)(*local % source->steps);
+    }
+    return source;
 }
 
 /* The panel lamps above the Intro/Fill-in button. The left lamp means the
  * intro curve is available (stopped, or the short fill window while running);
  * the right lamp means the fill-in curve is available. Per the owner's manual
- * the left lamp lights again once the playhead reaches the third beat of the
- * second measure, and the right lamp lights for the rest of the pattern. */
+ * the left lamp lights again once the playhead reaches the final quarter of
+ * the cycle — the third beat of the second measure in 4/4, the last six steps
+ * in 3/4 or 6/8 — and the right lamp lights for the rest of the pattern. */
 static void update_lamps(struct kr55_sequencer *seq)
 {
     uint8_t lamps = 0u;
@@ -604,9 +708,33 @@ static void update_lamps(struct kr55_sequencer *seq)
 static void set_main_active(struct kr55_sequencer *seq, uint8_t step)
 {
     seq->mode = (uint8_t)KR55_MODE_MAIN;
-    seq->active = seq->pattern;
+    seq->active = active_for_step(seq, step);
     seq->active_steps = seq->steps;
     seq->step = step;
+}
+
+/* Voices fired by one step of the selected cycle, for the pattern view. It
+ * follows the same bank 0 measure split as fire_step(), without depending on
+ * a transient intro or fill state. */
+unsigned int kr55_pattern_step_voices_at(const struct kr55_sequencer *seq,
+                                         uint8_t step)
+{
+    const struct kr55_pattern *source;
+    uint8_t local;
+
+    if (seq->variation == (uint8_t)KRYPTON_VARIATION_NONE) {
+        source = bank0_step(seq, step, &local);
+    } else {
+        local = step;
+        source = seq->pattern;
+    }
+    if (source == 0) {
+        return 0u;
+    }
+    return kr55_pattern_step_voices_route(
+        seq->route_a, seq->route_b, seq->route_c,
+        kr55_pattern_rom(source)[kr55_pattern_read_step(
+            seq->meter, source->steps, local)]);
 }
 
 void kr55_pattern_select_buttons(struct kr55_context_s *ctx, uint16_t buttons,
@@ -627,7 +755,7 @@ void kr55_pattern_select_buttons_deferred(struct kr55_context_s *ctx,
     if (ctx == 0) {
         return;
     }
-    if ((variation >= (uint8_t)KRYPTON_VARIATION_COUNT) || (buttons == 0u)) {
+    if (variation > (uint8_t)KRYPTON_VARIATION_NONE) {
         return;
     }
 
@@ -674,7 +802,7 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
     if (ctx == 0) {
         return;
     }
-    if (variation >= (uint8_t)KRYPTON_VARIATION_COUNT) {
+    if (variation > (uint8_t)KRYPTON_VARIATION_NONE) {
         return;
     }
     seq = &ctx->sequencer;
@@ -691,7 +819,8 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
         struct kr55_selection sel;
 
         resolve_selection(seq->pending_buttons, &sel);
-        if (kr55_pattern_lookup(sel.group, variation) == 0) {
+        if ((variation != (uint8_t)KRYPTON_VARIATION_NONE) &&
+            (kr55_pattern_lookup(sel.group, variation) == 0)) {
             return;
         }
         seq->pending_variation = variation;
@@ -705,9 +834,16 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
         return;
     }
 
-    pattern = kr55_pattern_lookup(seq->group, variation);
-    if (pattern == 0) {
-        return;
+    if (variation == (uint8_t)KRYPTON_VARIATION_NONE) {
+        if ((seq->intro == 0) && (seq->fill == 0)) {
+            return;
+        }
+        pattern = 0;
+    } else {
+        pattern = kr55_pattern_lookup(seq->group, variation);
+        if (pattern == 0) {
+            return;
+        }
     }
 
     /* The bank address lines change in place: no playhead reset. If the new
@@ -716,9 +852,10 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
     seq->pending_valid = 0u;
     seq->variation = variation;
     seq->pattern = pattern;
-    seq->steps = main_steps_for(seq, pattern);
+    seq->steps = (pattern != 0) ? main_steps_for(seq, pattern)
+                                : bank_steps_for(seq->meter);
     if (seq->mode == (uint8_t)KR55_MODE_MAIN) {
-        seq->active = pattern;
+        seq->active = active_for_step(seq, seq->step);
         seq->active_steps = seq->steps;
         if (seq->step >= seq->steps) {
             seq->step = 0u;
@@ -742,6 +879,7 @@ void kr55_pattern_start(struct kr55_context_s *ctx)
     seq->started = 0u;
     seq->fill_pending = 0u;
     seq->short_pending = 0u;
+    seq->intro_loop = 0u;
     seq->pending_valid = 0u;
     seq->return_step = 0u;
     set_main_active(seq, 0u);
@@ -764,6 +902,7 @@ void kr55_pattern_stop(struct kr55_context_s *ctx)
     seq->started = 0u;
     seq->fill_pending = 0u;
     seq->short_pending = 0u;
+    seq->intro_loop = 0u;
     seq->pending_valid = 0u;
     seq->return_step = 0u;
     set_main_active(seq, 0u);
@@ -784,6 +923,7 @@ void kr55_pattern_intro_fill(struct kr55_context_s *ctx)
         if (seq->intro == 0) {
             /* No intro transcribed for this group: the button starts the main
              * pattern instead, and does nothing when the group has neither. */
+            seq->intro_loop = 0u;
             if (seq->pattern != 0) {
                 kr55_pattern_start(ctx);
             }
@@ -794,12 +934,18 @@ void kr55_pattern_intro_fill(struct kr55_context_s *ctx)
         seq->started = 0u;
         seq->mode = (uint8_t)KR55_MODE_INTRO;
         seq->active = seq->intro;
-        seq->active_steps = seq->intro->steps;
+        seq->active_steps = intro_play_steps(seq);
         seq->step = 0u;
         seq->step_pos = 0u;
         seq->return_step = 0u;
         seq->fill_pending = 0u;
         seq->short_pending = 0u;
+        /* With no A/B/C bank latched there is no main pattern to continue
+         * into: the hardware's intro latch keeps resetting the counter, so
+         * the intro repeats instead of handing over to the fill-in. */
+        seq->intro_loop = (seq->variation == (uint8_t)KRYPTON_VARIATION_NONE)
+                              ? 1u
+                              : 0u;
         seq->step_remainder = seq->step_den / 2u;
         latch_step(seq);
         update_lamps(seq);
@@ -821,20 +967,39 @@ void kr55_pattern_intro_fill(struct kr55_context_s *ctx)
     }
 }
 
+/* The pattern and local step that fire at a sequencer step. In the normal
+ * A/B/C mode this is the active pattern; in the bank 0 loop the measure bit
+ * selects the intro or the fill-in, so the pattern changes at each bar line
+ * even though the sequencer is in its MAIN mode. */
+static const struct kr55_pattern *step_source(const struct kr55_sequencer *seq,
+                                              uint8_t step, uint8_t *local)
+{
+    if ((seq->variation == (uint8_t)KRYPTON_VARIATION_NONE) &&
+        (seq->mode == (uint8_t)KR55_MODE_MAIN)) {
+        return bank0_step(seq, step, local);
+    }
+
+    *local = step;
+    return seq->active;
+}
+
 static uint8_t fire_step(struct kr55_context_s *ctx)
 {
     struct kr55_sequencer *seq = &ctx->sequencer;
+    const struct kr55_pattern *source;
+    uint8_t local;
     unsigned int mask;
     unsigned int instr;
 
-    if (seq->active == 0) {
+    source = step_source(seq, seq->step, &local);
+    if (source == 0) {
         return 0u;
     }
 
     mask = kr55_pattern_step_voices_route(
         seq->route_a, seq->route_b, seq->route_c,
-        kr55_pattern_rom(seq->active)[kr55_pattern_read_step(
-            seq->meter, seq->active->steps, seq->step)]);
+        kr55_pattern_rom(source)[kr55_pattern_read_step(
+            seq->meter, source->steps, local)]);
     if (mask == 0u) {
         return 0u;
     }
@@ -879,13 +1044,14 @@ static void advance_step(struct kr55_context_s *ctx)
             seq->fill_pending = 0u;
             if (phase != 0u) {
                 uint8_t len = (uint8_t)(measure_steps(seq) - phase);
-                uint8_t start = (seq->intro->steps >= len)
-                                    ? (uint8_t)(seq->intro->steps - len)
+                uint8_t intro_len = intro_play_steps(seq);
+                uint8_t start = (intro_len >= len)
+                                    ? (uint8_t)(intro_len - len)
                                     : 0u;
 
                 seq->mode = (uint8_t)KR55_MODE_INTRO;
                 seq->active = seq->intro;
-                seq->active_steps = seq->intro->steps;
+                seq->active_steps = intro_len;
                 seq->step = start;
                 seq->return_step = (uint8_t)((pos + len) % seq->steps);
                 update_lamps(seq);
@@ -910,7 +1076,7 @@ static void advance_step(struct kr55_context_s *ctx)
             seq->fill_pending = 0u;
             seq->mode = (uint8_t)KR55_MODE_FILL;
             seq->active = seq->fill;
-            seq->active_steps = seq->fill->steps;
+            seq->active_steps = fill_play_steps(seq);
             seq->step = 0u;
             seq->return_step = 0u;
             update_lamps(seq);
@@ -923,10 +1089,19 @@ static void advance_step(struct kr55_context_s *ctx)
     }
 
     /* An intro or fill runs to its end: when it finishes, return to the main
-     * pattern at the step computed when it started. Without a main pattern
+     * pattern at the step computed when it started. With no A/B/C bank the
+     * main pattern is the bank 0 loop, which the intro latch does not reach:
+     * a stopped Intro press repeats the intro instead. Without any pattern
      * there is nothing to return to, so the sequencer stops. */
     if (next >= seq->active_steps) {
-        if (seq->pattern == 0) {
+        if ((seq->variation == (uint8_t)KRYPTON_VARIATION_NONE) &&
+            (seq->intro_loop != 0u) &&
+            (seq->mode == (uint8_t)KR55_MODE_INTRO)) {
+            seq->active = seq->intro;
+            seq->active_steps = intro_play_steps(seq);
+            seq->step = 0u;
+        } else if ((seq->pattern == 0) &&
+                   (seq->variation != (uint8_t)KRYPTON_VARIATION_NONE)) {
             seq->running = 0u;
             seq->active = 0;
             seq->active_steps = 0u;

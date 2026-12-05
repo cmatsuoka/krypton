@@ -113,12 +113,18 @@ typedef enum {
     KRYPTON_RHYTHM_GROUP_COUNT = 16
 } krypton_rhythm_group;
 
-/* The three variation buttons of a rhythm group. */
+/* The three variation buttons of a rhythm group, plus the unlatched state.
+ * When no A/B/C button is held the ROM address lines A9-A10 stay low (the
+ * 100k pull-downs) and the machine plays bank 0, the group's intro and
+ * fill-in figures, instead of one of the three main variations.
+ * KRYPTON_VARIATION_NONE therefore shares its value with
+ * KRYPTON_VARIATION_COUNT, which is the number of latched A/B/C banks. */
 typedef enum {
     KRYPTON_VARIATION_A = 0,
     KRYPTON_VARIATION_B,
     KRYPTON_VARIATION_C,
-    KRYPTON_VARIATION_COUNT = 3
+    KRYPTON_VARIATION_COUNT = 3,
+    KRYPTON_VARIATION_NONE = 3
 } krypton_variation;
 
 /* The two positions of the Swing Beat switch. SWING_ONLY applies the swing
@@ -177,7 +183,9 @@ void krypton_trigger_note(krypton_context ctx, uint8_t note, uint8_t velocity);
  * while it is stopped the new pattern starts at its first step. To make the
  * same single-group selection deferred, call krypton_select_rhythms() with the
  * group's bit OR-ed with KRYPTON_APPLY_NEXT_CYCLE. Use krypton_set_variation()
- * to switch banks without restarting. */
+ * to switch banks without restarting. Passing KRYPTON_VARIATION_NONE selects
+ * the group's bank 0, whose intro and fill-in figures loop measure by measure
+ * as when no A/B/C button is latched. */
 void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
                            krypton_variation variation);
 
@@ -219,10 +227,16 @@ void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
  *   dropped, so press the Intro/Fill-in button again once the new pattern is
  *   running.
  *
+ * A zero mask means no rhythm button is held. The pull-down resistors then
+ * leave A5-A8 low, so the hardware falls back to group 1 (Waltz) in triple
+ * time with all a/b/c lines low; this call resolves a zero mask the same way
+ * instead of ignoring it. KRYPTON_VARIATION_NONE likewise models no A/B/C
+ * button being latched, which selects the group's bank 0 intro/fill-in loop.
+ *
  * While the sequencer is stopped a selection takes effect at once and starts
- * at its first step, with or without the flag. A zero mask, or an invalid
- * variation, is ignored. This flag mirrors the scheduling of the sibling Mini
- * Pops library. */
+ * at its first step, with or without the flag. An invalid variation is
+ * ignored. This flag mirrors the scheduling of the sibling Mini Pops
+ * library. */
 void krypton_select_rhythms(krypton_context ctx, uint32_t group_buttons,
                             krypton_variation variation);
 
@@ -230,8 +244,11 @@ void krypton_select_rhythms(krypton_context ctx, uint32_t group_buttons,
  * playhead. The new bank takes over at the current step, as the hardware's
  * bank address lines do. While a deferred selection from
  * krypton_select_rhythms() is pending, the change is folded into that pending
- * selection instead and takes effect with it at the cycle wrap. An invalid
- * variation, or a bank with no pattern, is ignored. */
+ * selection instead and takes effect with it at the cycle wrap. Passing
+ * KRYPTON_VARIATION_NONE releases the A/B/C bank and switches to the group's
+ * bank 0 intro/fill-in loop at the current step, just as the bank address
+ * lines do when the last variation button is let go. An invalid variation, or
+ * a bank with no pattern, is ignored. */
 void krypton_set_variation(krypton_context ctx, krypton_variation variation);
 
 /* Start the selected pattern at its first step. The clock advances while
@@ -249,7 +266,9 @@ void krypton_stop(krypton_context ctx);
  * during the last two beats of the second measure this instead plays the tail
  * of the intro as the short fill, up to the next bar line, and then resumes
  * the main pattern. The press is ignored while an intro or fill is already
- * playing. */
+ * playing. With KRYPTON_VARIATION_NONE selected, a stopped press loops the
+ * intro alone instead of following it with the fill-in; Start/Stop instead
+ * alternates the intro and fill-in loop. */
 void krypton_intro_fill(krypton_context ctx);
 
 /* Bits returned by krypton_intro_fill_lamps(): the two control lamps above
@@ -294,7 +313,7 @@ int krypton_running(const krypton_context ctx);
  * snapshot: the sequencer may fire steps while it is read. */
 struct krypton_pattern_view {
     krypton_rhythm_group group;    /* selected front-panel group */
-    krypton_variation variation;   /* selected A/B/C bank */
+    krypton_variation variation;   /* selected A/B/C bank or VARIATION_NONE */
 
     /* Length of the pattern in sixteenth-note steps, after the beat buttons
      * have trimmed it: 32 (two 4/4 bars), 24 (3/4 or 6/8) or 20 (5/4). Zero

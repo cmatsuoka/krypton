@@ -9,7 +9,9 @@ groups and the master volume.
 `O` is a hit and `-` is a rest. 4/4 rhythms are two measures on a
 sixteenth-note grid (32 steps), 3/4 and 6/8 rhythms use the 24-step window, and
 the 5/4 rhythms are a single 20-step measure. Intro and fill-in patterns are
-one measure: 16 steps in 4/4, 12 steps in the 6/8 Ballad, and 20 steps in 5/4.
+one measure of the playing meter: 16 steps in 4/4, 12 steps in the 6/8 Ballad,
+and 20 steps in 5/4. Under a 3/4 or 6/8 meter a stored 16-step figure plays
+its first 12 steps, so the intro/fill-in stays one measure.
 
 Sections are in **front-panel order** (buttons 1–16). Each group's three
 patterns are the A/B/C variations selected by the panel variation buttons.
@@ -23,9 +25,15 @@ is lit and a press requests the fill-in, which replaces the next measure. A
 full fill-in is the closing bar of the phrase, so the basic rhythm restarts at
 its first step afterwards; a fill requested during the second measure starts
 on the next cycle's first measure and still returns to step one. During the
-last two beats of the second measure the left lamp lights again and a press
+final quarter of the cycle (the last two beats of the second measure in 4/4,
+and the last six steps in 3/4 or 6/8) the left lamp lights again and a press
 plays the tail of the intro up to the bar line instead — the short fill —
 after which the main pattern resumes on the next bar line.
+
+When no A/B/C bank is latched, Start/Stop begins the bank 0 loop and alternates
+the intro and fill-in. Intro/Fill-in from the stopped state instead arms the
+counter reset so the intro repeats alone, and in 5/4 the two buttons give the
+same one-bar loop because the intro and fill-in share one curve.
 
 ## Panel selection and beat
 
@@ -60,6 +68,15 @@ same OR buses, so it shows the routing the hardware would actually fire, not
 just the winning group's stored route. Ballad alone is 6/8 and uses the same
 24-step early-reset window as the 3/4 groups. It also runs on the same step
 clock as every other group; the chart's triplet feel is not a tempo change.
+
+The 100 kΩ pull-downs define the unlatched states. With no rhythm button held,
+A8-A5 stay at 0000, so the machine falls back to group 1 (Waltz) in 3/4 with
+all a/b/c lines low and no auto-swing. With no A/B/C button latched, A10-A9
+stay at 00, which is bank 0: the group's intro and fill-in figures become the
+running pattern and alternate measure by measure (16+16 steps in 4/4, 12+12
+in 3/4 or 6/8, and the shared 20-step curve in 5/4). With neither bank
+latched, the Waltz intro/fill-in pair loops over the 24-step 3/4 cycle with
+toms and rimshot routing.
 
 ## Swing
 

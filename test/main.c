@@ -2902,6 +2902,7 @@ static int command_panel(void)
     unsigned int len_odd;
     unsigned int straight_even;
     unsigned int straight_odd;
+    struct krypton_pattern_view view;
 
     kr55_init(ctx, 0);
 
@@ -3026,6 +3027,164 @@ static int command_panel(void)
         fail("the forced triple meter did not use the 3/4 ROM window");
     } else {
         ok("the forced triple meter reads the 3/4 ROM window");
+    }
+
+    /* No rhythm button: the group pull-downs leave A5-A8 low, so the
+     * hardware falls back to group 1 (Waltz), triple time and all a/b/c
+     * lines low. */
+    kr55_pattern_select_buttons(ctx, 0u, (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_1_WALTZ) ||
+        (ctx->sequencer.meter != (uint8_t)KR55_METER_TRIPLE) ||
+        (ctx->sequencer.steps != 24u) || (ctx->sequencer.route_a != 0u) ||
+        (ctx->sequencer.route_b != 0u) || (ctx->sequencer.route_c != 0u) ||
+        (ctx->sequencer.swing_auto != 0u)) {
+        fail("an empty rhythm mask did not fall back to Waltz in 3/4");
+    } else {
+        ok("an empty rhythm mask selects Waltz in 3/4 with low routing");
+    }
+
+    /* No A/B/C button latched selects bank 0: the intro and fill-in alternate
+     * as the running pattern. With no rhythm button either, that is the 3/4
+     * Waltz pair over a 24-step cycle. */
+    kr55_pattern_select_buttons(ctx, 0u, (uint8_t)KRYPTON_VARIATION_NONE);
+    {
+        const struct kr55_pattern *intro =
+            kr55_pattern_intro((uint8_t)KRYPTON_GROUP_1_WALTZ);
+        const struct kr55_pattern *fill =
+            kr55_pattern_fill((uint8_t)KRYPTON_GROUP_1_WALTZ);
+
+        if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_1_WALTZ) ||
+            (ctx->sequencer.variation !=
+             (uint8_t)KRYPTON_VARIATION_NONE) ||
+            (ctx->sequencer.steps != 24u) || (ctx->sequencer.pattern != 0) ||
+            (intro == 0) || (fill == 0) ||
+            (kr55_pattern_step_voices_at(&ctx->sequencer, 0u) !=
+             kr55_pattern_step_voices((uint8_t)KRYPTON_GROUP_1_WALTZ,
+                                      kr55_pattern_rom(intro)[0])) ||
+            (kr55_pattern_step_voices_at(&ctx->sequencer, 12u) !=
+             kr55_pattern_step_voices((uint8_t)KRYPTON_GROUP_1_WALTZ,
+                                      kr55_pattern_rom(fill)[0]))) {
+            fail("the unlatched A/B/C bank is not the Waltz intro/fill loop");
+        } else {
+            ok("the unlatched A/B/C bank loops the Waltz intro and fill-in");
+        }
+    }
+
+    /* The same bank 0 split over a 4/4 group: 16 intro steps, then 16 fill. */
+    kr55_pattern_select_buttons(
+        ctx, button_bit(KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE),
+        (uint8_t)KRYPTON_VARIATION_NONE);
+    {
+        const struct kr55_pattern *intro =
+            kr55_pattern_intro((uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE);
+        const struct kr55_pattern *fill =
+            kr55_pattern_fill((uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE);
+
+        if ((ctx->sequencer.steps != 32u) || (intro == 0) || (fill == 0) ||
+            (kr55_pattern_step_voices_at(&ctx->sequencer, 0u) !=
+             kr55_pattern_step_voices(
+                 (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                 kr55_pattern_rom(intro)[0])) ||
+            (kr55_pattern_step_voices_at(&ctx->sequencer, 16u) !=
+             kr55_pattern_step_voices(
+                 (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                 kr55_pattern_rom(fill)[0]))) {
+            fail("the 4/4 bank 0 loop does not split intro and fill at the bar");
+        } else {
+            ok("the 4/4 bank 0 loop alternates intro and fill-in each bar");
+        }
+
+        /* Start/Stop from stopped alternates the pair; Intro/Fill-in from
+         * stopped keeps looping the intro alone. */
+        krypton_stop((krypton_context)ctx);
+        krypton_start((krypton_context)ctx);
+        tick_steps(ctx, 16u);
+        if ((ctx->sequencer.mode != (uint8_t)KR55_MODE_MAIN) ||
+            (ctx->sequencer.step != 16u) ||
+            (kr55_pattern_step_voices_at(&ctx->sequencer, 16u) !=
+             kr55_pattern_step_voices(
+                 (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                 kr55_pattern_rom(fill)[0]))) {
+            fail("Start/Stop did not alternate into the fill-in bar");
+        } else {
+            ok("Start/Stop alternates the bank 0 intro and fill-in");
+        }
+
+        krypton_stop((krypton_context)ctx);
+        krypton_intro_fill((krypton_context)ctx);
+        if ((ctx->sequencer.mode != (uint8_t)KR55_MODE_INTRO) ||
+            (ctx->sequencer.intro_loop == 0u)) {
+            fail("the stopped intro press did not arm the intro loop");
+        } else {
+            tick_steps(ctx, 16u);
+            if ((ctx->sequencer.mode != (uint8_t)KR55_MODE_INTRO) ||
+                (ctx->sequencer.step != 0u) ||
+                (krypton_running((krypton_context)ctx) == 0)) {
+                fail("the stopped intro press did not loop the intro alone");
+            } else {
+                ok("the stopped Intro/Fill press loops the intro alone");
+            }
+        }
+
+        /* The pattern view shows the same intro/fill split. */
+        krypton_stop((krypton_context)ctx);
+        if ((krypton_get_pattern_view((krypton_context)ctx, &view) == 0) ||
+            (view.variation != KRYPTON_VARIATION_NONE) ||
+            (view.step_count != 32u) ||
+            (view.step_voices[0] !=
+             kr55_pattern_step_voices(
+                 (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                 kr55_pattern_rom(intro)[0])) ||
+            (view.step_voices[16] !=
+             kr55_pattern_step_voices(
+                 (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                 kr55_pattern_rom(fill)[0]))) {
+            fail("the pattern view does not show the bank 0 intro/fill split");
+        } else {
+            ok("the pattern view shows the bank 0 intro/fill split");
+        }
+    }
+
+    /* 5/4 has one 20-step measure and its intro and fill-in are the same
+     * curve, so Start/Stop and Intro/Fill-in give the same loop. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_3_5_4,
+                        (uint8_t)KRYPTON_VARIATION_NONE);
+    if ((ctx->sequencer.steps != 20u) ||
+        (ctx->sequencer.intro == 0) ||
+        (ctx->sequencer.intro != ctx->sequencer.fill)) {
+        fail("the 5/4 bank 0 loop is not the shared 20-step curve");
+    } else {
+        ok("the 5/4 bank 0 loop is the shared 20-step curve");
+    }
+
+    /* The short-fill window is the final quarter of the cycle: eight steps in
+     * 4/4 and six in 3/4 or 6/8. */
+    kr55_pattern_select_buttons(
+        ctx,
+        (uint16_t)(button_bit(KRYPTON_GROUP_1_WALTZ) |
+                   button_bit(KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE)),
+        (uint8_t)KRYPTON_VARIATION_A);
+    krypton_stop((krypton_context)ctx);
+    krypton_start((krypton_context)ctx);
+    tick_steps(ctx, 17u);
+    if ((ctx->sequencer.step != 17u) ||
+        ((krypton_intro_fill_lamps((krypton_context)ctx) &
+          KRYPTON_LAMP_INTRO) != 0u)) {
+        fail("the 3/4 short-fill window opened before its last six steps");
+    } else {
+        tick_one_step(ctx);
+        if ((ctx->sequencer.step != 18u) ||
+            ((krypton_intro_fill_lamps((krypton_context)ctx) &
+              KRYPTON_LAMP_INTRO) == 0u)) {
+            fail("the 3/4 short-fill window did not open at step 18");
+        } else {
+            krypton_intro_fill((krypton_context)ctx);
+            if (ctx->sequencer.short_pending == 0u) {
+                fail("the 3/4 short-fill press was not armed");
+            } else {
+                ok("the 3/4 short-fill window is the final six steps");
+            }
+        }
     }
 
     /* A plain group keeps its stored length. */

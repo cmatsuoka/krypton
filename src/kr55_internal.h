@@ -17,6 +17,8 @@
 #include "krypton.h"
 #include "kr55_fixed.h"
 
+struct kr55_sequencer;
+
 /* Full sine period, one entry per sample of a 1024-step cycle. The
  * oscillator and the filter coefficient setup interpolate between entries. */
 #define KR55_SINE_TABLE_SIZE 1024
@@ -633,6 +635,12 @@ unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte);
 unsigned int kr55_pattern_step_voices_route(uint8_t a, uint8_t b, uint8_t c,
                                             uint8_t rom_byte);
 
+/* Voices fired by one step of the selected pattern cycle, for the pattern
+ * view. In the no-variation bank 0 loop the measure selects the intro or the
+ * fill-in; otherwise it is the selected main pattern. */
+unsigned int kr55_pattern_step_voices_at(const struct kr55_sequencer *seq,
+                                         uint8_t step);
+
 /* Map a logical step to the ROM-array index it reads. A 32-step 4/4 pattern
  * forced to triple time is read through the hardware's 3/4 window, which
  * keeps 12 of each physical bar's 16 steps and skips the third beat of each
@@ -647,9 +655,10 @@ uint8_t kr55_pattern_read_step(uint8_t meter, uint8_t stored_steps,
 
 /* The intro/fill-in button drives a two-lamp state machine. A stopped press
  * plays the group's intro and then falls into the main pattern; a running
- * press requests a fill-in at the next measure, or the short two-beat intro
- * fill once the playhead enters the last two beats of the second measure (the
- * window in which the left lamp is lit instead of the right one). */
+ * press requests a fill-in at the next measure, or the short intro fill once
+ * the playhead enters the final quarter of the cycle (the last eight steps of
+ * a 32-step 4/4 pattern, the last six of a 24-step 3/4 or 6/8 one; the window
+ * in which the left lamp is lit instead of the right one). */
 enum kr55_sequencer_mode {
     KR55_MODE_MAIN = 0,
     KR55_MODE_INTRO,
@@ -697,6 +706,7 @@ struct kr55_sequencer {
     uint8_t route_c;         /* wired-OR conga/tom select bus of the buttons */
     uint8_t fill_pending;    /* a running fill request waits for a measure */
     uint8_t short_pending;   /* the short two-beat intro fill is armed */
+    uint8_t intro_loop;      /* bank 0: a stopped Intro press loops the intro */
     uint8_t return_step;     /* main step to resume after intro/fill */
     uint8_t lamps;           /* KR55_LAMP_* bits */
     uint8_t pending_valid;   /* a deferred selection waits for the cycle wrap */

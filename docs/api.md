@@ -168,7 +168,17 @@ when a higher button wins; `BALLAD` has no separate contact and only forces
 4/4. The `a`/`b`/`c` and `SWING` diodes are wired-OR, so every held button
 contributes its voice routing and swing even when it loses the ROM address.
 A running sequencer keeps its playhead; a stopped one starts the selection at
-its first step.
+its first step. A zero mask is not an error: the group pull-downs then hold
+A5-A8 low, so the selection falls back to Waltz in 3/4 with every `a`/`b`/`c`
+line low and no auto-swing.
+
+`KRYPTON_VARIATION_NONE` models the state in which no A/B/C button is latched.
+A10-A9 then stay at `00`, bank 0, so the selected group's intro and fill-in
+figures become the running pattern and alternate measure by measure. The cycle
+is 32 steps (16 intro + 16 fill-in) in 4/4, 24 steps (12 + 12) in 3/4 or 6/8,
+and the shared 20-step curve in 5/4. With a zero group mask as well, this is
+the Waltz intro/fill-in loop. `krypton_set_variation()` accepts the same value
+and switches to the bank 0 loop in place.
 
 Or-ing `KRYPTON_APPLY_NEXT_CYCLE` (bit 16, above the sixteen group bits) into
 `group_buttons` defers the change, mirroring the sibling Mini Pops library's
@@ -203,10 +213,15 @@ nothing). Running the main pattern, it requests the fill-in for the next
 measure. A full fill-in is the closing bar of the phrase, so the basic rhythm
 always restarts at its first step afterwards; a fill requested during the
 second measure therefore starts on the next cycle's first measure and still
-returns to step one. During the last two beats of the second measure the
-request instead plays the tail of the intro — the short fill — and the main
+returns to step one. During the final quarter of the cycle (the last two beats
+of the second measure in 4/4 and the last six steps in 3/4 or 6/8) the request
+instead plays the tail of the intro — the short fill — and the main
 pattern resumes on the following bar line. A press is ignored while an intro
-or fill is already playing.
+or fill is already playing. With `KRYPTON_VARIATION_NONE` selected, a stopped
+press loops the intro alone instead of continuing into the fill-in, because
+the intro latch keeps resetting the counter; Start/Stop instead alternates the
+bank 0 intro and fill-in loop. In 5/4 the two buttons give the same one-bar
+loop.
 
 `krypton_intro_fill_lamps()` returns the two control lamps as
 `KRYPTON_LAMP_INTRO` (left) and `KRYPTON_LAMP_FILL_IN` (right) bits. Stopped,
@@ -324,7 +339,9 @@ group both are set because its fill-in is its intro curve.
 the step fires, `bit v = (1u << v)` with `v` a `KRYPTON_INSTR_*` value.
 Steps at or beyond `step_count` are zero, and a group/variation without a
 stored pattern reports `step_count == 0` with a zeroed grid instead of an
-error. The call returns 1 when `view` was filled and 0 when `ctx` or `view`
+error. With `KRYPTON_VARIATION_NONE` the grid shows the bank 0 loop: the intro
+over the first measure and the fill-in over the second (the shared curve
+throughout 5/4). The call returns 1 when `view` was filled and 0 when `ctx` or `view`
 is null (a null context also leaves `view` untouched). The snapshot is not
 atomic against a running sequencer; hosts wanting a stable view can read it
 while stopped or after `krypton_stop()`.
