@@ -235,7 +235,9 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
      * low-tom capture matches the high tom's spectral shape at a ~0.65
      * frequency scale, so the body sweeps 160 -> 121 Hz with a slower decay
      * and a shorter, quieter noise bed; its near-pure low tone also runs a
-     * much smaller sub-octave than the tom-tom. */
+     * much smaller sub-octave than the tom-tom. The 3.5x mix-placement trim is
+     * folded into the body scale and noise gain at setup, so the fitted levels
+     * stay separate and no per-sample trim is needed. */
     [KRYPTON_INSTR_BASS_TOM] = {
         .engine = KR55_ENGINE_TOM,
         .f_start_hz = 160u,
@@ -257,7 +259,7 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
             (int32_t)(((int64_t)5000 * KR55_Q30_ONE) / 1000000),
         .gate_release_us = 25000u,
         .rattle_gain_q16 = Q16_PERCENT(200),
-        .trim_q16 = Q16_PERCENT(250),
+        .trim_q16 = Q16_PERCENT(350),
         .shaper_drive_q16 = Q16_PERCENT(100),
         .shaper_scale_q16 = Q16_PERCENT(3),
         .sub_gain_q16 = Q16_PERCENT(1),
@@ -274,7 +276,8 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
      * body clip. The
      * end gate follows the louder of body and noise, so the bed sets the
      * ~726 ms audible end. The pitch still reads 221 -> 196 Hz by the harness
-     * method, the reference's upper mode. */
+     * method, the reference's upper mode, with the 2.5x mix-placement trim
+     * folded into the body scale and noise gain at setup. */
     [KRYPTON_INSTR_TOM_TOM] = {
         KR55_ENGINE_TOM,
         230u, 184u, 80000u,
@@ -283,7 +286,7 @@ static const struct kr55_voice_config voice_config[KRYPTON_INSTR_COUNT] = {
         30000u, 450000u, Q30_PERCENT(85), Q30_PERCENT(15),
         80u, 350u,
         (int32_t)(((int64_t)3200 * KR55_Q30_ONE) / 1000000), 38000u,
-        Q16_PERCENT(350), KR55_Q16_ONE,
+        Q16_PERCENT(350), Q16_PERCENT(250),
         Q16_PERCENT(100), Q16_PERCENT(3),
         .sub_gain_q16 = Q16_PERCENT(8),
         .sub_ratio_q16 = (int32_t)(((int64_t)50 * KR55_Q16_ONE) / 100),
@@ -573,6 +576,17 @@ void kr55_voice_setup(struct kr55_voice *voice, krypton_instr instr,
         }
         kr55_end_gate_init(&voice->gate, config->gate_threshold_q30,
                            config->gate_release_us, sample_rate);
+        /* Fold the mix-placement trim into the two post-shaper linear gains
+         * so it costs no per-sample multiply: the body scale multiplies the
+         * whole clipped body (sub-octave included) and the rattle gain the
+         * noise bed, both after their saturating stages. */
+        if (voice->trim_q16 != KR55_Q16_ONE) {
+            voice->shaper_scale_q16 = kr55_mul_q16(voice->shaper_scale_q16,
+                                                   voice->trim_q16);
+            voice->rattle_gain_q16 = kr55_mul_q16(voice->rattle_gain_q16,
+                                                 voice->trim_q16);
+            voice->trim_q16 = KR55_Q16_ONE;
+        }
         break;
 
     case KR55_ENGINE_COWBELL:
