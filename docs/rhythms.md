@@ -30,28 +30,34 @@ after which the main pattern resumes on the next bar line.
 ## Panel selection and beat
 
 The sixteen group buttons are arranged in two rows of eight. The upper row
-holds groups 9-16 and the lower row groups 1-8, so the manual's "rightmost
-wins, upper wins" rule is the same as the highest group number winning. The
-library exposes that as a bit mask: bit `n` is the button of group `n + 1`.
+holds groups 9-16 and the lower row groups 1-8. Electrically they are one
+series chain, so the highest group number wins the ROM address; that also
+covers the manual's "rightmost wins, upper wins" cases. The library exposes
+that as a bit mask: bit `n` is the button of group `n + 1`.
 
 The special beat buttons modify the group that wins the selection:
 
-- `WALTZ` or `BALLAD` combined with another group forces triple time. A 3/4
-  bar uses 12 of the 16 steps in each physical ROM bar, so the hardware reads
-  the main pattern in the order 31-24, 19-16, 15-12, 11-8, 3-0 (skipping
-  addresses 23-20 and 7-4), which is its early reset of the step counter.
-- `5/4` combined with another group forces five-four. The main pattern is cut
-  to its first 20 steps, and the intro and fill-in become one curve so the left
-  lamp stays on.
-- When several beat buttons are held, the order is `5/4`, then Ballad, then
-  Waltz.
+- `WALTZ` combined with another group forces triple time. It has a direct
+  counter-reset contact, so it acts even when a higher button wins the ROM
+  address. A 3/4 bar uses 12 of the 16 steps in each physical ROM bar, so the
+  hardware reads the main pattern in the order 31-24, 19-16, 15-12, 11-8, 3-0
+  (skipping addresses 23-20 and 7-4), which is its early reset of the step
+  counter.
+- `5/4` combined with another group forces five-four. Its reset contact also
+  acts regardless of the ROM winner. The main pattern is cut to its first 20
+  steps, and the intro and fill-in become one curve so the left lamp stays on.
+- `BALLAD` has no separate reset contact. It forces the 24-step cycle only
+  when it is the winning ROM address; `BALLAD` held with a higher button
+  leaves that 4/4 pattern in 4/4. When several reset sources are active, the
+  shorter cycle wins: `5/4`, then 24-step triple time, then 4/4.
 
-Ballad alone is 6/8 and uses the same 24-step early-reset window as the 3/4
-groups, so its stored 32-step block loses the four-step holes at addresses
-23-20 and 7-4. It also runs on the same step clock as every other group; the
-chart's triplet feel is not a tempo change. Holding the Swing button (group 10)
-together with a group to its right selects the right group and applies the
-swing amount to it.
+The `a`/`b`/`c` and `SWING` diodes connect to shared wired-OR buses, so every
+held button contributes its voice routing and swing even after it loses the
+ROM address. This is why Swing held with a higher button still applies swing,
+and why a lower button's `c` line can swap toms for congas while the winner's
+`a` line keeps the cowbell. Ballad alone is 6/8 and uses the same 24-step
+early-reset window as the 3/4 groups. It also runs on the same step clock as
+every other group; the chart's triplet feel is not a tempo change.
 
 ## Swing
 

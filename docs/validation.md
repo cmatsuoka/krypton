@@ -524,8 +524,12 @@ chart:
 
 - the highest group number wins the multi-button priority (the upper row, then
   the rightmost button);
-- Waltz/Ballad combined with another group force triple time and 5/4 forces
-  five-four, with `5/4` ahead of Ballad and Waltz when several are held;
+- Waltz and 5/4 have direct reset contacts and force triple or five-four even
+  when a higher button wins; Ballad only forces 24 steps when it wins, and the
+  shorter cycle wins when several reset sources are held;
+- the held buttons wire-OR their `a`/`b`/`c` and `SWING` diodes, so a losing
+  button can still change the voice routing or apply swing;
+- a forced 3/4 read of a 32-step pattern uses the 3/4 ROM window;
 - Ballad alone keeps its stored 6/8 pattern, uses the 24-step window and the
   panel step period;
 - the tempo clamps at 38 and 380 BPM;

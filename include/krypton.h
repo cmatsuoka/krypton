@@ -193,15 +193,17 @@ void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
  * the panel behaves when several rhythm selectors are held together. Bit n of
  * `group_buttons` is the button whose krypton_rhythm_group value is n: bit 0
  * is KRYPTON_GROUP_1_WALTZ and bit 15 is KRYPTON_GROUP_16_DISCO_1_2_3. The
- * hardware priority is applied: the upper-row button wins over the lower one
- * in the same column, and the rightmost button wins overall, which is the
- * highest set bit here.
+ * hardware priority is one series chain, so the highest set bit wins the ROM
+ * address (upper row ahead of the lower, rightmost ahead of the rest).
  *
- * The special beat buttons also apply: WALTZ or BALLAD combined with another
- * group forces triple time, and 5/4 combined with another group forces 5/4.
- * Their precedence is 5/4, then Ballad, then Waltz. Holding the Swing button
- * together with a group to its right (groups 11-16) selects the right group
- * and applies the swing amount as if the switch were in ALL RHYTHMS.
+ * WALTZ and 5/4 have direct counter-reset contacts, so they force triple or
+ * 5/4 time even when a higher button wins; BALLAD has no separate contact and
+ * only forces 24 steps when it is the winner. The shorter cycle wins when
+ * several reset sources are held. The a/b/c and SWING diodes are wired-OR, so
+ * every held button contributes its voice routing and swing, not just the
+ * winner. Holding the Swing button together with a group to its right
+ * (groups 11-16) therefore selects the right group and applies the swing
+ * amount as if the switch were in ALL RHYTHMS.
  *
  * OR KRYPTON_APPLY_NEXT_CYCLE into `group_buttons` to defer the change to the
  * next pattern cycle:

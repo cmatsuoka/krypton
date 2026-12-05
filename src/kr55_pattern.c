@@ -5,11 +5,13 @@
  * step bytes; this file resolves each byte through the group's instrument
  * select lines and triggers the voices at a step boundary.
  *
- * The panel rules are modelled here too. Several group buttons resolve by the
- * physical priority (upper row, then rightmost), which is the highest group
- * number. WALTZ and BALLAD force triple time and 5/4 forces five-four; their
- * precedence is 5/4, then Ballad, then Waltz. Holding the Swing group button
- * with a group to its right applies the swing amount to that selection.
+ * The panel rules are modelled here too. The 16 switches are one series chain,
+ * so the highest group number wins the ROM address. The WALTZ and 5/4 buttons
+ * also have direct counter-reset contacts and shorten the cycle even when a
+ * higher-numbered button wins; BALLAD only shortens the cycle when it is the
+ * winner, because it has no separate reset contact. The a/b/c and SWING lines
+ * are wired-OR diode buses, so every held button contributes to the voice
+ * routing and swing regardless of which one wins the ROM address.
  *
  * The tempo is a Q16 BPM value. A sixteenth-note step lasts
  * 15 * sample_rate / bpm samples, which is held as an exact whole plus
@@ -62,21 +64,20 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
                             uint8_t variation, uint8_t restart);
 
 /* Swing applies to the Swing group in SWING_ONLY mode, to every pattern in
- * ALL_RHYTHMS mode, and always when the Swing button was held together with a
- * group to its right. The amount itself is zero by default, so the switch
- * position alone does not change the timing. */
+ * ALL_RHYTHMS mode, and always when the Swing button is held on its shared
+ * diode bus. resolve_selection() sets swing_auto for any held Swing button,
+ * including a lone selection of the Swing group, so no group check is needed
+ * here. The amount itself is zero by default, so the switch position alone
+ * does not change the timing. */
 static int swing_is_active(const struct kr55_sequencer *seq)
 {
     if (seq->swing_q16 == 0u) {
         return 0;
     }
-    if (seq->swing_auto != 0u) {
-        return 1;
-    }
     if (seq->swing_mode == (uint8_t)KRYPTON_SWING_ALL_RHYTHMS) {
         return 1;
     }
-    return seq->group == (uint8_t)KRYPTON_GROUP_10_SWING;
+    return seq->swing_auto != 0u;
 }
 
 /* The swing displacement as a fraction of a straight step, in Q16. The panel's
@@ -261,8 +262,9 @@ void kr55_pattern_set_sample_rate(struct kr55_context_s *ctx)
 
 /* The main pattern length after the special beat buttons have had their
  * say. A forced meter resets the hardware step counter before the stored
- * block ends, so the first 24 (3/4 or 6/8) or 20 (5/4) musical steps are
- * used. */
+ * block ends, so 24 (3/4 or 6/8) or 20 (5/4) steps are played. A 32-step
+ * block forced to triple time reads those steps through the 3/4 address
+ * window; see kr55_pattern_read_step(). */
 static uint8_t main_steps_for(const struct kr55_sequencer *seq,
                               const struct kr55_pattern *pattern)
 {
@@ -280,10 +282,10 @@ static uint8_t main_steps_for(const struct kr55_sequencer *seq,
     return steps;
 }
 
-/* The panel's diode chain gives the upper-row button priority over the lower
- * one in the same column, and the rightmost button priority over the rest.
- * The panel layout puts groups 9-16 in the upper row and groups 1-8 below
- * them, so the rule is exactly "the highest group number wins". */
+/* The 16 switches are one series +5V chain, so the highest group number wins
+ * the ROM address. The panel layout puts groups 9-16 in the upper row and
+ * groups 1-8 below them, which covers the manual's rightmost/upper wording
+ * for same-row and same-column pairs. */
 static uint8_t priority_group(uint16_t buttons)
 {
     uint8_t group;
@@ -299,42 +301,60 @@ static uint8_t priority_group(uint16_t buttons)
 static uint8_t meter_for(uint16_t buttons, uint8_t selected)
 {
     uint16_t five_four = (uint16_t)1u << (uint8_t)KRYPTON_GROUP_3_5_4;
-    uint16_t ballad = (uint16_t)1u << (uint8_t)KRYPTON_GROUP_2_BALLAD;
     uint16_t waltz = (uint16_t)1u << (uint8_t)KRYPTON_GROUP_1_WALTZ;
 
-    if ((selected == (uint8_t)KRYPTON_GROUP_3_5_4) ||
-        ((buttons & five_four) != 0u)) {
+    /* 5/4 has a direct reset contact, so it wins over every longer cycle.
+     * WALTZ has one too. BALLAD has no separate contact: it only forces the
+     * 24-step cycle when it is itself the winning ROM address. */
+    if (((buttons & five_four) != 0u) ||
+        (selected == (uint8_t)KRYPTON_GROUP_3_5_4)) {
         return (uint8_t)KR55_METER_FIVE_FOUR;
     }
-    if (selected == (uint8_t)KRYPTON_GROUP_1_WALTZ) {
-        return (uint8_t)KR55_METER_PATTERN;
-    }
-    if (selected == (uint8_t)KRYPTON_GROUP_2_BALLAD) {
-        return ((buttons & waltz) != 0u) ? (uint8_t)KR55_METER_TRIPLE
-                                         : (uint8_t)KR55_METER_PATTERN;
-    }
-    if (((buttons & ballad) != 0u) || ((buttons & waltz) != 0u)) {
+    if (((buttons & waltz) != 0u) ||
+        (selected == (uint8_t)KRYPTON_GROUP_1_WALTZ) ||
+        (selected == (uint8_t)KRYPTON_GROUP_2_BALLAD)) {
         return (uint8_t)KR55_METER_TRIPLE;
     }
     return (uint8_t)KR55_METER_PATTERN;
 }
 
-/* Resolve the panel semantics of a group-button combination in one place, so
- * the immediate and deferred call sites cannot drift apart: which group wins
- * the diode priority, which meter the held beat buttons force, and whether
- * Swing was held with a group to its right. */
-static void resolve_selection(uint16_t buttons, uint8_t *group, uint8_t *meter,
-                              uint8_t *swing_auto)
-{
-    uint8_t selected = priority_group(buttons);
+/* The resolved meaning of one button combination. The ROM group comes from the
+ * series priority chain, the meter from the counter-reset contacts, and the
+ * a/b/c/SWING buses from every held button because those diodes are wired-OR
+ * onto shared lines rather than switched with the ROM address. */
+struct kr55_selection {
+    uint8_t group;
+    uint8_t meter;
+    uint8_t swing_auto;
+    uint8_t route_a;
+    uint8_t route_b;
+    uint8_t route_c;
+};
 
-    *group = selected;
-    *meter = meter_for(buttons, selected);
-    *swing_auto =
-        ((buttons & ((uint16_t)1u << (uint8_t)KRYPTON_GROUP_10_SWING)) != 0u) &&
-                (selected > (uint8_t)KRYPTON_GROUP_10_SWING)
-            ? 1u
-            : 0u;
+/* Resolve the panel semantics of a group-button combination in one place, so
+ * the immediate and deferred call sites cannot drift apart. */
+static void resolve_selection(uint16_t buttons, struct kr55_selection *sel)
+{
+    uint8_t group;
+
+    sel->group = priority_group(buttons);
+    sel->meter = meter_for(buttons, sel->group);
+    sel->swing_auto = 0u;
+    sel->route_a = 0u;
+    sel->route_b = 0u;
+    sel->route_c = 0u;
+
+    for (group = 0u; group < (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT; group++) {
+        if ((buttons & ((uint16_t)1u << group)) == 0u) {
+            continue;
+        }
+        sel->route_a |= kr55_group_routes[group].a;
+        sel->route_b |= kr55_group_routes[group].b;
+        sel->route_c |= kr55_group_routes[group].c;
+        if (group == (uint8_t)KRYPTON_GROUP_10_SWING) {
+            sel->swing_auto = 1u;
+        }
+    }
 }
 
 /* Apply a group-button selection. `restart` is zero for a plain selection:
@@ -348,9 +368,7 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
                             uint8_t variation, uint8_t restart)
 {
     struct kr55_sequencer *seq = &ctx->sequencer;
-    uint8_t selected;
-    uint8_t meter;
-    uint8_t swing_auto;
+    struct kr55_selection sel;
     uint8_t was_running;
     uint8_t step;
     uint32_t step_pos;
@@ -365,14 +383,14 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
     step_pos = seq->step_pos;
     started = seq->started;
 
-    resolve_selection(buttons, &selected, &meter, &swing_auto);
-    seq->group = selected;
+    resolve_selection(buttons, &sel);
+    seq->group = sel.group;
     seq->variation = variation;
-    seq->meter = meter;
-    seq->pattern = kr55_pattern_lookup(selected, variation);
+    seq->meter = sel.meter;
+    seq->pattern = kr55_pattern_lookup(sel.group, variation);
     seq->steps = main_steps_for(seq, seq->pattern);
-    seq->intro = kr55_pattern_intro(selected);
-    seq->fill = kr55_pattern_fill(selected);
+    seq->intro = kr55_pattern_intro(sel.group);
+    seq->fill = kr55_pattern_fill(sel.group);
 
     /* The 5/4 intro and fill-in are the same curve, so the left lamp can stay
      * on and either press plays that single curve. */
@@ -380,10 +398,12 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
         seq->fill = seq->intro;
     }
 
-    /* Holding the Swing button with a group to its right selects the right
-     * group but also applies the swing amount, as the manual describes. The
-     * right group always has a higher number than Swing (group 10). */
-    seq->swing_auto = swing_auto;
+    /* The SWING and a/b/c diodes sit on shared OR buses, so they follow every
+     * held button whether or not it won the ROM address. */
+    seq->swing_auto = sel.swing_auto;
+    seq->route_a = sel.route_a;
+    seq->route_b = sel.route_b;
+    seq->route_c = sel.route_c;
 
     set_main_active(seq, 0u);
     seq->fill_pending = 0u;
@@ -433,17 +453,12 @@ void kr55_pattern_init(struct kr55_context_s *ctx)
                     (uint8_t)KRYPTON_VARIATION_A, 0u);
 }
 
-unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte)
+unsigned int kr55_pattern_step_voices_route(uint8_t a, uint8_t b, uint8_t c,
+                                            uint8_t rom_byte)
 {
-    struct kr55_group_route route;
     krypton_instr out7;
     krypton_instr out8;
     unsigned int mask = 0u;
-
-    if (group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) {
-        return 0u;
-    }
-    route = kr55_group_routes[group];
 
     /* Active-low: a clear bit fires the voice. */
     if ((rom_byte & 0x01u) == 0u) {
@@ -462,18 +477,17 @@ unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte)
         mask |= 1u << (unsigned int)KRYPTON_INSTR_OPEN_HAT;
     }
     if ((rom_byte & 0x20u) == 0u) {
-        mask |= 1u << (unsigned int)(route.c != 0u
-                                         ? KRYPTON_INSTR_LOW_CONGA
-                                         : KRYPTON_INSTR_BASS_TOM);
+        mask |= 1u << (unsigned int)(c != 0u ? KRYPTON_INSTR_LOW_CONGA
+                                             : KRYPTON_INSTR_BASS_TOM);
     }
 
-    if ((route.a == 0u) && (route.b == 0u)) {
+    if ((a == 0u) && (b == 0u)) {
         out7 = KRYPTON_INSTR_HIGH_CONGA;
         out8 = KRYPTON_INSTR_RIMSHOT;
-    } else if ((route.a != 0u) && (route.b == 0u)) {
+    } else if ((a != 0u) && (b == 0u)) {
         out7 = KRYPTON_INSTR_HIGH_CONGA;
         out8 = KRYPTON_INSTR_COWBELL;
-    } else if ((route.a == 0u) && (route.b != 0u)) {
+    } else if ((a == 0u) && (b != 0u)) {
         out7 = KRYPTON_INSTR_HIGH_CONGA;
         out8 = KRYPTON_INSTR_CLAVES;
     } else {
@@ -481,7 +495,7 @@ unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte)
         out8 = KRYPTON_INSTR_COWBELL;
     }
 
-    if ((route.c == 0u) && (out7 == KRYPTON_INSTR_HIGH_CONGA)) {
+    if ((c == 0u) && (out7 == KRYPTON_INSTR_HIGH_CONGA)) {
         out7 = KRYPTON_INSTR_TOM_TOM;
     }
 
@@ -493,6 +507,37 @@ unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte)
     }
 
     return mask;
+}
+
+unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte)
+{
+    struct kr55_group_route route;
+
+    if (group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) {
+        return 0u;
+    }
+    route = kr55_group_routes[group];
+    return kr55_pattern_step_voices_route(route.a, route.b, route.c, rom_byte);
+}
+
+/* The 3/4 address window: each physical 16-step ROM bar plays 12 of its 16
+ * steps, skipping its third beat (ROM addresses 23-20 and 7-4). In the
+ * musical-order array (musical step p = ROM address 31 - p) the played steps
+ * are 0..7, 12..23 and 28..31. */
+static const uint8_t kr55_triple_window[24] = {
+    0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u,
+    12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u, 22u, 23u,
+    28u, 29u, 30u, 31u
+};
+
+uint8_t kr55_pattern_read_step(uint8_t meter, uint8_t stored_steps,
+                               uint8_t step)
+{
+    if ((meter == (uint8_t)KR55_METER_TRIPLE) && (stored_steps == 32u) &&
+        (step < 24u)) {
+        return kr55_triple_window[step];
+    }
+    return step;
 }
 
 /* One measure of a main pattern. A two-bar 4/4 pattern is 32 sixteenths, a
@@ -577,9 +622,7 @@ void kr55_pattern_select_buttons_deferred(struct kr55_context_s *ctx,
                                           uint16_t buttons, uint8_t variation)
 {
     struct kr55_sequencer *seq;
-    uint8_t selected;
-    uint8_t meter;
-    uint8_t swing_auto;
+    struct kr55_selection sel;
 
     if (ctx == 0) {
         return;
@@ -598,13 +641,15 @@ void kr55_pattern_select_buttons_deferred(struct kr55_context_s *ctx,
         return;
     }
 
-    resolve_selection(buttons, &selected, &meter, &swing_auto);
+    resolve_selection(buttons, &sel);
 
     seq->pending_buttons = buttons;
     seq->pending_variation = variation;
     seq->pending_valid =
-        ((selected != seq->group) || (variation != seq->variation) ||
-         (meter != seq->meter) || (swing_auto != seq->swing_auto))
+        ((sel.group != seq->group) || (variation != seq->variation) ||
+         (sel.meter != seq->meter) || (sel.swing_auto != seq->swing_auto) ||
+         (sel.route_a != seq->route_a) || (sel.route_b != seq->route_b) ||
+         (sel.route_c != seq->route_c))
             ? 1u
             : 0u;
 }
@@ -643,18 +688,18 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
      * invariant local, so a stopped call falls through to the immediate
      * change below, which clears any stale pending state with it. */
     if ((seq->pending_valid != 0u) && (seq->running != 0u)) {
-        uint8_t group;
-        uint8_t meter;
-        uint8_t swing_auto;
+        struct kr55_selection sel;
 
-        resolve_selection(seq->pending_buttons, &group, &meter, &swing_auto);
-        if (kr55_pattern_lookup(group, variation) == 0) {
+        resolve_selection(seq->pending_buttons, &sel);
+        if (kr55_pattern_lookup(sel.group, variation) == 0) {
             return;
         }
         seq->pending_variation = variation;
         seq->pending_valid =
-            ((group != seq->group) || (variation != seq->variation) ||
-             (meter != seq->meter) || (swing_auto != seq->swing_auto))
+            ((sel.group != seq->group) || (variation != seq->variation) ||
+             (sel.meter != seq->meter) || (sel.swing_auto != seq->swing_auto) ||
+             (sel.route_a != seq->route_a) || (sel.route_b != seq->route_b) ||
+             (sel.route_c != seq->route_c))
                 ? 1u
                 : 0u;
         return;
@@ -786,8 +831,10 @@ static uint8_t fire_step(struct kr55_context_s *ctx)
         return 0u;
     }
 
-    mask = kr55_pattern_step_voices(
-        seq->group, kr55_pattern_rom(seq->active)[seq->step]);
+    mask = kr55_pattern_step_voices_route(
+        seq->route_a, seq->route_b, seq->route_c,
+        kr55_pattern_rom(seq->active)[kr55_pattern_read_step(
+            seq->meter, seq->active->steps, seq->step)]);
     if (mask == 0u) {
         return 0u;
     }

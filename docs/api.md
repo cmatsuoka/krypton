@@ -160,13 +160,15 @@ step.
 
 `krypton_select_rhythms()` reproduces holding several group buttons at once:
 bit n of `group_buttons` is group n (`bit 0` = `KRYPTON_GROUP_1_WALTZ`). The
-panel's physical priority applies — upper row ahead of the lower, rightmost
-ahead of the rest, which is the highest set bit — and the special beat
-buttons of the held set force their meter on the winning group: `5/4` forces
-5/4 time (with the highest beat priority), `WALTZ`/`BALLAD` force triple
-time. Holding the Swing button with a group to its right selects that group
-and applies the swing amount for that selection. A running sequencer keeps its
-playhead; a stopped one starts the selection at its first step.
+sixteen switches are one series chain, so the highest set bit wins the ROM
+address (upper row ahead of the lower, rightmost ahead of the rest). `5/4`
+and `WALTZ` have direct counter-reset contacts and shorten the cycle even
+when a higher button wins; `BALLAD` has no separate contact and only forces
+24 steps when it is itself the winner, so `BALLAD` + a higher button stays in
+4/4. The `a`/`b`/`c` and `SWING` diodes are wired-OR, so every held button
+contributes its voice routing and swing even when it loses the ROM address.
+A running sequencer keeps its playhead; a stopped one starts the selection at
+its first step.
 
 Or-ing `KRYPTON_APPLY_NEXT_CYCLE` (bit 16, above the sixteen group bits) into
 `group_buttons` defers the change, mirroring the sibling Mini Pops library's

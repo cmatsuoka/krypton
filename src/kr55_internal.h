@@ -628,6 +628,18 @@ const struct kr55_pattern *kr55_pattern_fill(uint8_t group);
 /* Resolve one ROM step byte of a group into a krypton_instr bit mask. */
 unsigned int kr55_pattern_step_voices(uint8_t group, uint8_t rom_byte);
 
+/* Resolve a ROM step byte through the wired-OR a/b/c instrument-select buses
+ * of the held group buttons, rather than through one group's stored route. */
+unsigned int kr55_pattern_step_voices_route(uint8_t a, uint8_t b, uint8_t c,
+                                            uint8_t rom_byte);
+
+/* Map a logical step to the ROM-array index it reads. A 32-step 4/4 pattern
+ * forced to triple time is read through the hardware's 3/4 window, which
+ * keeps 12 of each physical bar's 16 steps and skips the third beat of each
+ * bar. Other lengths and meters read straight through. */
+uint8_t kr55_pattern_read_step(uint8_t meter, uint8_t stored_steps,
+                               uint8_t step);
+
 /* Tempo defaults and limits from the panel: 120 BPM default, 38..380 range. */
 #define KR55_DEFAULT_TEMPO_Q16 (120u * 65536u)
 #define KR55_MIN_TEMPO_Q16 (38u * 65536u)
@@ -679,7 +691,10 @@ struct kr55_sequencer {
     uint8_t mode;            /* enum kr55_sequencer_mode */
     uint8_t meter;           /* enum kr55_meter */
     uint8_t swing_mode;      /* krypton_swing_mode */
-    uint8_t swing_auto;      /* the Swing button forced swing for this pick */
+    uint8_t swing_auto;      /* a held Swing button drives the SWING bus */
+    uint8_t route_a;         /* wired-OR MUX A bus of the held buttons */
+    uint8_t route_b;         /* wired-OR MUX B bus of the held buttons */
+    uint8_t route_c;         /* wired-OR conga/tom select bus of the buttons */
     uint8_t fill_pending;    /* a running fill request waits for a measure */
     uint8_t short_pending;   /* the short two-beat intro fill is armed */
     uint8_t return_step;     /* main step to resume after intro/fill */

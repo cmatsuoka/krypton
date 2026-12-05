@@ -692,8 +692,12 @@ int krypton_get_pattern_view(const krypton_context handle,
 
     for (step = 0u; step < (unsigned int)KRYPTON_PATTERN_MAX_STEPS; step++) {
         if ((pattern != 0) && (step < (unsigned int)view->step_count)) {
-            view->step_voices[step] = kr55_pattern_step_voices(
-                group, kr55_pattern_rom(pattern)[step]);
+            uint8_t source = kr55_pattern_read_step(
+                ctx->sequencer.meter, pattern->steps, (uint8_t)step);
+
+            view->step_voices[step] = kr55_pattern_step_voices_route(
+                ctx->sequencer.route_a, ctx->sequencer.route_b,
+                ctx->sequencer.route_c, kr55_pattern_rom(pattern)[source]);
         } else {
             view->step_voices[step] = 0u;
         }

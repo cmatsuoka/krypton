@@ -2941,17 +2941,33 @@ static int command_panel(void)
         ok("Waltz combined with another group forces triple time");
     }
 
+    /* Ballad has no separate reset contact: when a higher button wins it has
+     * no effect on the cycle length. It only forces 24 steps as the winner. */
     kr55_pattern_select_buttons(ctx,
                                 (uint16_t)(button_bit(KRYPTON_GROUP_2_BALLAD) |
                                            button_bit(
                                                KRYPTON_GROUP_16_DISCO_1_2_3)),
                                 (uint8_t)KRYPTON_VARIATION_A);
     if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
-        (ctx->sequencer.meter != (uint8_t)KR55_METER_TRIPLE) ||
-        (ctx->sequencer.steps != 24u)) {
-        fail("Ballad + Disco did not make a triple-time Disco");
+        (ctx->sequencer.meter != (uint8_t)KR55_METER_PATTERN) ||
+        (ctx->sequencer.steps != 32u)) {
+        fail("Ballad + Disco did not stay in 4/4");
     } else {
-        ok("Ballad combined with another group forces triple time");
+        ok("Ballad loses its reset contact when a higher button wins");
+    }
+
+    /* WALTZ has a direct contact, so it still forces triple time even when
+     * BALLAD and a higher button are held with it. */
+    kr55_pattern_select_buttons(ctx,
+                                (uint16_t)(button_bit(KRYPTON_GROUP_1_WALTZ) |
+                                           button_bit(KRYPTON_GROUP_2_BALLAD) |
+                                           button_bit(
+                                               KRYPTON_GROUP_16_DISCO_1_2_3)),
+                                (uint8_t)KRYPTON_VARIATION_A);
+    if (ctx->sequencer.meter != (uint8_t)KR55_METER_TRIPLE) {
+        fail("Waltz did not force triple time alongside Ballad and Disco");
+    } else {
+        ok("Waltz forces triple time even when Ballad is also held");
     }
 
     kr55_pattern_select_buttons(ctx,
@@ -2977,6 +2993,39 @@ static int command_panel(void)
         fail("the beat priority did not put 5/4 ahead of Ballad");
     } else {
         ok("the beat priority puts 5/4 ahead of Ballad and Waltz");
+    }
+
+    /* The a/b/c lines are wired-OR, so a lower button contributes its voice
+     * routing even after a higher button wins the ROM address. */
+    kr55_pattern_select_buttons(
+        ctx,
+        (uint16_t)(button_bit(KRYPTON_GROUP_3_5_4) |
+                   button_bit(KRYPTON_GROUP_6_ROCK_4_5_6)),
+        (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_6_ROCK_4_5_6) ||
+        (ctx->sequencer.route_a != 1u) || (ctx->sequencer.route_b != 0u) ||
+        (ctx->sequencer.route_c != 1u)) {
+        fail("the held buttons did not wire-OR their a/b/c routing");
+    } else if (kr55_pattern_step_voices_route(0u, 0u, 1u, 0xdfu) !=
+               (1u << (unsigned int)KRYPTON_INSTR_LOW_CONGA)) {
+        fail("the wired-OR c line did not select the conga voice");
+    } else {
+        ok("the held buttons wire-OR their a/b/c voice routing");
+    }
+
+    /* A forced 3/4 read of a 32-step pattern uses the hardware window: 12 of
+     * each physical bar's 16 steps, with the third beat skipped. */
+    kr55_pattern_select_buttons(
+        ctx,
+        (uint16_t)(button_bit(KRYPTON_GROUP_1_WALTZ) |
+                   button_bit(KRYPTON_GROUP_14_ROCK_1_2_3)),
+        (uint8_t)KRYPTON_VARIATION_A);
+    if ((ctx->sequencer.steps != 24u) ||
+        (kr55_pattern_read_step((uint8_t)KR55_METER_TRIPLE, 32u, 8u) != 12u) ||
+        (kr55_pattern_read_step((uint8_t)KR55_METER_TRIPLE, 32u, 23u) != 31u)) {
+        fail("the forced triple meter did not use the 3/4 ROM window");
+    } else {
+        ok("the forced triple meter reads the 3/4 ROM window");
     }
 
     /* A plain group keeps its stored length. */
