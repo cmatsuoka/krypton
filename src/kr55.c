@@ -486,15 +486,59 @@ void krypton_trigger_note(krypton_context handle, uint8_t note,
                  (krypton_instr)(mapped - 1u));
 }
 
+/* Split a public variation argument into the resolved bank and the optional
+ * NEXT_CYCLE flag. A mask with any bit other than A/B/C (after removing the
+ * flag) is invalid. Several A/B/C bits resolve to the highest bank: Electric
+ * Druid's right-to-left (C -> B -> A) break-before-make +5V priority chain
+ * lets the furthest-right button win and cut power to the others, so C beats
+ * B beats A (A|B resolves to B). */
+static int resolve_variation_arg(krypton_variation variation,
+                                 uint8_t *resolved, int *next_cycle)
+{
+    uint32_t mask = (uint32_t)variation;
+    uint32_t buttons =
+        (uint32_t)(KRYPTON_VARIATION_A | KRYPTON_VARIATION_B |
+                   KRYPTON_VARIATION_C);
+
+    *next_cycle = (mask & (uint32_t)KRYPTON_APPLY_NEXT_CYCLE) != 0u;
+    mask &= ~(uint32_t)KRYPTON_APPLY_NEXT_CYCLE;
+    if ((mask & ~buttons) != 0u) {
+        return 0;
+    }
+
+    if ((mask & (uint32_t)KRYPTON_VARIATION_C) != 0u) {
+        *resolved = (uint8_t)KRYPTON_VARIATION_C;
+    } else if ((mask & (uint32_t)KRYPTON_VARIATION_B) != 0u) {
+        *resolved = (uint8_t)KRYPTON_VARIATION_B;
+    } else if ((mask & (uint32_t)KRYPTON_VARIATION_A) != 0u) {
+        *resolved = (uint8_t)KRYPTON_VARIATION_A;
+    } else {
+        *resolved = (uint8_t)KRYPTON_VARIATION_NONE;
+    }
+    return 1;
+}
+
 void krypton_select_rhythm(krypton_context handle, krypton_rhythm_group group,
                            krypton_variation variation)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+    uint8_t resolved;
+    int next_cycle;
 
     if (ctx == 0) {
         return;
     }
-    kr55_pattern_select(ctx, (uint8_t)group, (uint8_t)variation);
+    if ((resolve_variation_arg(variation, &resolved, &next_cycle) == 0) ||
+        ((unsigned int)group >=
+         (unsigned int)KRYPTON_RHYTHM_GROUP_COUNT)) {
+        return;
+    }
+    if (next_cycle != 0) {
+        kr55_pattern_select_buttons_deferred(
+            ctx, (uint16_t)((uint16_t)1u << (unsigned int)group), resolved);
+    } else {
+        kr55_pattern_select(ctx, (uint8_t)group, resolved);
+    }
 }
 
 void krypton_select_rhythms(krypton_context handle, uint32_t group_buttons,
@@ -502,26 +546,42 @@ void krypton_select_rhythms(krypton_context handle, uint32_t group_buttons,
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
     uint16_t buttons = (uint16_t)(group_buttons & 0xFFFFu);
+    uint8_t resolved;
+    int next_cycle;
 
     if (ctx == 0) {
         return;
     }
+    if (resolve_variation_arg(variation, &resolved, &next_cycle) == 0) {
+        return;
+    }
     if ((group_buttons & KRYPTON_APPLY_NEXT_CYCLE) != 0u) {
-        kr55_pattern_select_buttons_deferred(ctx, buttons,
-                                             (uint8_t)variation);
+        next_cycle = 1;
+    }
+    if (next_cycle != 0) {
+        kr55_pattern_select_buttons_deferred(ctx, buttons, resolved);
     } else {
-        kr55_pattern_select_buttons(ctx, buttons, (uint8_t)variation);
+        kr55_pattern_select_buttons(ctx, buttons, resolved);
     }
 }
 
 void krypton_set_variation(krypton_context handle, krypton_variation variation)
 {
     struct kr55_context_s *ctx = (struct kr55_context_s *)handle;
+    uint8_t resolved;
+    int next_cycle;
 
     if (ctx == 0) {
         return;
     }
-    kr55_pattern_set_variation(ctx, (uint8_t)variation);
+    if (resolve_variation_arg(variation, &resolved, &next_cycle) == 0) {
+        return;
+    }
+    if (next_cycle != 0) {
+        kr55_pattern_set_variation_deferred(ctx, resolved);
+    } else {
+        kr55_pattern_set_variation(ctx, resolved);
+    }
 }
 
 void krypton_start(krypton_context handle)

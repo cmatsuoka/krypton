@@ -547,85 +547,90 @@ static const struct kr55_pattern kr55_pattern_table[] = {
     [kr55_pattern_disco123_intro] = { 16u, kr55_disco123_intro_rom },
     [kr55_pattern_disco123_fill] = { 16u, kr55_disco123_fill_rom },
 };
+/* Bank indices into the stored table. The public krypton_variation values are
+ * a button bitmask (A=1, B=2, C=4), so they are not usable as array subscripts
+ * directly. */
+enum { KR55_BANK_A = 0, KR55_BANK_B = 1, KR55_BANK_C = 2 };
+
 static const uint8_t kr55_patterns
     [KRYPTON_RHYTHM_GROUP_COUNT][KRYPTON_VARIATION_COUNT] = {
-        [KRYPTON_GROUP_1_WALTZ][KRYPTON_VARIATION_A] = kr55_pattern_waltz,
-        [KRYPTON_GROUP_1_WALTZ][KRYPTON_VARIATION_B] = kr55_pattern_jazz_waltz,
-        [KRYPTON_GROUP_1_WALTZ][KRYPTON_VARIATION_C] = kr55_pattern_rock_waltz,
-        [KRYPTON_GROUP_2_BALLAD][KRYPTON_VARIATION_A] = kr55_pattern_ballad1,
-        [KRYPTON_GROUP_2_BALLAD][KRYPTON_VARIATION_B] = kr55_pattern_ballad2,
-        [KRYPTON_GROUP_2_BALLAD][KRYPTON_VARIATION_C] = kr55_pattern_ballad3,
-        [KRYPTON_GROUP_3_5_4][KRYPTON_VARIATION_A] = kr55_pattern_54_1,
-        [KRYPTON_GROUP_3_5_4][KRYPTON_VARIATION_B] = kr55_pattern_54_2,
-        [KRYPTON_GROUP_3_5_4][KRYPTON_VARIATION_C] = kr55_pattern_54_3,
-        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_1_WALTZ][KR55_BANK_A] = kr55_pattern_waltz,
+        [KRYPTON_GROUP_1_WALTZ][KR55_BANK_B] = kr55_pattern_jazz_waltz,
+        [KRYPTON_GROUP_1_WALTZ][KR55_BANK_C] = kr55_pattern_rock_waltz,
+        [KRYPTON_GROUP_2_BALLAD][KR55_BANK_A] = kr55_pattern_ballad1,
+        [KRYPTON_GROUP_2_BALLAD][KR55_BANK_B] = kr55_pattern_ballad2,
+        [KRYPTON_GROUP_2_BALLAD][KR55_BANK_C] = kr55_pattern_ballad3,
+        [KRYPTON_GROUP_3_5_4][KR55_BANK_A] = kr55_pattern_54_1,
+        [KRYPTON_GROUP_3_5_4][KR55_BANK_B] = kr55_pattern_54_2,
+        [KRYPTON_GROUP_3_5_4][KR55_BANK_C] = kr55_pattern_54_3,
+        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KR55_BANK_A] =
             kr55_pattern_mambo,
-        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KR55_BANK_B] =
             kr55_pattern_rumba,
-        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE][KR55_BANK_C] =
             kr55_pattern_beguine,
-        [KRYPTON_GROUP_5_POPS][KRYPTON_VARIATION_A] = kr55_pattern_pops1,
-        [KRYPTON_GROUP_5_POPS][KRYPTON_VARIATION_B] = kr55_pattern_pops2,
-        [KRYPTON_GROUP_5_POPS][KRYPTON_VARIATION_C] = kr55_pattern_pops3,
-        [KRYPTON_GROUP_6_ROCK_4_5_6][KRYPTON_VARIATION_A] = kr55_pattern_rock4,
-        [KRYPTON_GROUP_6_ROCK_4_5_6][KRYPTON_VARIATION_B] = kr55_pattern_rock5,
-        [KRYPTON_GROUP_6_ROCK_4_5_6][KRYPTON_VARIATION_C] = kr55_pattern_rock6,
-        [KRYPTON_GROUP_7_ROCK_10_11_12][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_5_POPS][KR55_BANK_A] = kr55_pattern_pops1,
+        [KRYPTON_GROUP_5_POPS][KR55_BANK_B] = kr55_pattern_pops2,
+        [KRYPTON_GROUP_5_POPS][KR55_BANK_C] = kr55_pattern_pops3,
+        [KRYPTON_GROUP_6_ROCK_4_5_6][KR55_BANK_A] = kr55_pattern_rock4,
+        [KRYPTON_GROUP_6_ROCK_4_5_6][KR55_BANK_B] = kr55_pattern_rock5,
+        [KRYPTON_GROUP_6_ROCK_4_5_6][KR55_BANK_C] = kr55_pattern_rock6,
+        [KRYPTON_GROUP_7_ROCK_10_11_12][KR55_BANK_A] =
             kr55_pattern_rock10,
-        [KRYPTON_GROUP_7_ROCK_10_11_12][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_7_ROCK_10_11_12][KR55_BANK_B] =
             kr55_pattern_rock11,
-        [KRYPTON_GROUP_7_ROCK_10_11_12][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_7_ROCK_10_11_12][KR55_BANK_C] =
             kr55_pattern_rock12,
-        [KRYPTON_GROUP_8_DISCO_4_5_6][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_8_DISCO_4_5_6][KR55_BANK_A] =
             kr55_pattern_disco4,
-        [KRYPTON_GROUP_8_DISCO_4_5_6][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_8_DISCO_4_5_6][KR55_BANK_B] =
             kr55_pattern_disco5,
-        [KRYPTON_GROUP_8_DISCO_4_5_6][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_8_DISCO_4_5_6][KR55_BANK_C] =
             kr55_pattern_disco6,
-        [KRYPTON_GROUP_9_FOX_TROT_SHUFFLE_MARCH][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_9_FOX_TROT_SHUFFLE_MARCH][KR55_BANK_A] =
             kr55_pattern_fox_trot1,
-        [KRYPTON_GROUP_9_FOX_TROT_SHUFFLE_MARCH][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_9_FOX_TROT_SHUFFLE_MARCH][KR55_BANK_B] =
             kr55_pattern_shuffle2,
-        [KRYPTON_GROUP_9_FOX_TROT_SHUFFLE_MARCH][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_9_FOX_TROT_SHUFFLE_MARCH][KR55_BANK_C] =
             kr55_pattern_march3,
-        [KRYPTON_GROUP_10_SWING][KRYPTON_VARIATION_A] = kr55_pattern_swing1,
-        [KRYPTON_GROUP_10_SWING][KRYPTON_VARIATION_B] = kr55_pattern_swing2,
-        [KRYPTON_GROUP_10_SWING][KRYPTON_VARIATION_C] = kr55_pattern_swing3,
-        [KRYPTON_GROUP_11_BOSSANOVA][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_10_SWING][KR55_BANK_A] = kr55_pattern_swing1,
+        [KRYPTON_GROUP_10_SWING][KR55_BANK_B] = kr55_pattern_swing2,
+        [KRYPTON_GROUP_10_SWING][KR55_BANK_C] = kr55_pattern_swing3,
+        [KRYPTON_GROUP_11_BOSSANOVA][KR55_BANK_A] =
             kr55_pattern_bossanova1,
-        [KRYPTON_GROUP_11_BOSSANOVA][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_11_BOSSANOVA][KR55_BANK_B] =
             kr55_pattern_bossanova2,
-        [KRYPTON_GROUP_11_BOSSANOVA][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_11_BOSSANOVA][KR55_BANK_C] =
             kr55_pattern_bossanova3,
-        [KRYPTON_GROUP_12_CHA_CHA_SAMBA_AFRO][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_12_CHA_CHA_SAMBA_AFRO][KR55_BANK_A] =
             kr55_pattern_cha_cha,
-        [KRYPTON_GROUP_12_CHA_CHA_SAMBA_AFRO][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_12_CHA_CHA_SAMBA_AFRO][KR55_BANK_B] =
             kr55_pattern_samba,
-        [KRYPTON_GROUP_12_CHA_CHA_SAMBA_AFRO][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_12_CHA_CHA_SAMBA_AFRO][KR55_BANK_C] =
             kr55_pattern_afro,
-        [KRYPTON_GROUP_13_ENKA_TANGO_HABANERA][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_13_ENKA_TANGO_HABANERA][KR55_BANK_A] =
             kr55_pattern_enka,
-        [KRYPTON_GROUP_13_ENKA_TANGO_HABANERA][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_13_ENKA_TANGO_HABANERA][KR55_BANK_B] =
             kr55_pattern_tango,
-        [KRYPTON_GROUP_13_ENKA_TANGO_HABANERA][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_13_ENKA_TANGO_HABANERA][KR55_BANK_C] =
             kr55_pattern_habanera,
-        [KRYPTON_GROUP_14_ROCK_1_2_3][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_14_ROCK_1_2_3][KR55_BANK_A] =
             kr55_pattern_rock1,
-        [KRYPTON_GROUP_14_ROCK_1_2_3][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_14_ROCK_1_2_3][KR55_BANK_B] =
             kr55_pattern_rock2,
-        [KRYPTON_GROUP_14_ROCK_1_2_3][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_14_ROCK_1_2_3][KR55_BANK_C] =
             kr55_pattern_rock3,
-        [KRYPTON_GROUP_15_ROCK_7_8_9][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_15_ROCK_7_8_9][KR55_BANK_A] =
             kr55_pattern_rock7,
-        [KRYPTON_GROUP_15_ROCK_7_8_9][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_15_ROCK_7_8_9][KR55_BANK_B] =
             kr55_pattern_rock8,
-        [KRYPTON_GROUP_15_ROCK_7_8_9][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_15_ROCK_7_8_9][KR55_BANK_C] =
             kr55_pattern_rock9,
-        [KRYPTON_GROUP_16_DISCO_1_2_3][KRYPTON_VARIATION_A] =
+        [KRYPTON_GROUP_16_DISCO_1_2_3][KR55_BANK_A] =
             kr55_pattern_disco1,
-        [KRYPTON_GROUP_16_DISCO_1_2_3][KRYPTON_VARIATION_B] =
+        [KRYPTON_GROUP_16_DISCO_1_2_3][KR55_BANK_B] =
             kr55_pattern_disco2,
-        [KRYPTON_GROUP_16_DISCO_1_2_3][KRYPTON_VARIATION_C] =
+        [KRYPTON_GROUP_16_DISCO_1_2_3][KR55_BANK_C] =
             kr55_pattern_disco3
     };
 
@@ -677,12 +682,22 @@ static const uint8_t kr55_fill_patterns
 
 const struct kr55_pattern *kr55_pattern_lookup(uint8_t group, uint8_t variation)
 {
-    if ((group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) ||
-        (variation >= (uint8_t)KRYPTON_VARIATION_COUNT)) {
+    uint8_t bank;
+
+    if (group >= (uint8_t)KRYPTON_RHYTHM_GROUP_COUNT) {
+        return 0;
+    }
+    if (variation == (uint8_t)KRYPTON_VARIATION_A) {
+        bank = KR55_BANK_A;
+    } else if (variation == (uint8_t)KRYPTON_VARIATION_B) {
+        bank = KR55_BANK_B;
+    } else if (variation == (uint8_t)KRYPTON_VARIATION_C) {
+        bank = KR55_BANK_C;
+    } else {
         return 0;
     }
 
-    return &kr55_pattern_table[kr55_patterns[group][variation]];
+    return &kr55_pattern_table[kr55_patterns[group][bank]];
 }
 
 const struct kr55_pattern *kr55_pattern_intro(uint8_t group)

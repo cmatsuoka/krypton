@@ -620,8 +620,9 @@ static inline const uint8_t *kr55_pattern_rom(const struct kr55_pattern *p)
     return &kr55_rom[p->rom_offset];
 }
 
-/* The pattern table is sparse until more rhythms are transcribed. A group or
- * variation without a pattern returns NULL. Intro and fill-in patterns are one
+/* The pattern table is sparse until more rhythms are transcribed. `variation`
+ * is a resolved public bank bit (KRYPTON_VARIATION_A/B/C); NONE and a group or
+ * variation without a pattern return NULL. Intro and fill-in patterns are one
  * per group, not per variation. */
 const struct kr55_pattern *kr55_pattern_lookup(uint8_t group, uint8_t variation);
 const struct kr55_pattern *kr55_pattern_intro(uint8_t group);
@@ -710,6 +711,7 @@ struct kr55_sequencer {
     uint8_t return_step;     /* main step to resume after intro/fill */
     uint8_t lamps;           /* KR55_LAMP_* bits */
     uint8_t pending_valid;   /* a deferred selection waits for the cycle wrap */
+    uint8_t pending_variation_only; /* the pending change only switches banks */
     uint8_t pending_variation; /* A/B/C bank of the deferred selection */
     uint16_t pending_buttons;  /* group-button mask of the deferred selection */
     const struct kr55_pattern *pattern; /* selected main pattern */
@@ -727,6 +729,8 @@ void kr55_pattern_select_buttons(struct kr55_context_s *ctx, uint16_t buttons,
 void kr55_pattern_select_buttons_deferred(struct kr55_context_s *ctx,
                                           uint16_t buttons, uint8_t variation);
 void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation);
+void kr55_pattern_set_variation_deferred(struct kr55_context_s *ctx,
+                                         uint8_t variation);
 void kr55_pattern_start(struct kr55_context_s *ctx);
 void kr55_pattern_stop(struct kr55_context_s *ctx);
 void kr55_pattern_intro_fill(struct kr55_context_s *ctx);

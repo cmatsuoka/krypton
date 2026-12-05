@@ -113,18 +113,36 @@ typedef enum {
     KRYPTON_RHYTHM_GROUP_COUNT = 16
 } krypton_rhythm_group;
 
-/* The three variation buttons of a rhythm group, plus the unlatched state.
- * When no A/B/C button is held the ROM address lines A9-A10 stay low (the
- * 100k pull-downs) and the machine plays bank 0, the group's intro and
- * fill-in figures, instead of one of the three main variations.
- * KRYPTON_VARIATION_NONE therefore shares its value with
- * KRYPTON_VARIATION_COUNT, which is the number of latched A/B/C banks. */
+/* Schedule flags shared by the selection calls, OR-ed into the group-button
+ * mask or the variation bitmask. KRYPTON_APPLY_NOW is zero, so an immediate
+ * selection needs no flag. The flag lives in bit 16 because all sixteen group
+ * buttons occupy bits 0..15. This mirrors the APPLY_NEXT_CYCLE flag of the
+ * sibling Mini Pops library. */
+#define KRYPTON_APPLY_NOW 0x00000000u
+#define KRYPTON_APPLY_NEXT_CYCLE 0x00010000u
+
+/* The three variation buttons of a rhythm group, as a bitmask, plus the
+ * unlatched state. A is bit 0, B bit 1 and C bit 2, so a host can pass more
+ * than one pressed button. The owner's manual does not describe simultaneous
+ * A/B/C presses, but Electric Druid's analysis shows a mechanical right-to-left
+ * (C -> B -> A) break-before-make +5V priority
+ * chain: the highest bank wins, so C beats B beats A (A|B resolves to B, not
+ * C). The selected bank is always a single A, B or C bit.
+ *
+ * With no A/B/C button held the ROM address lines A9-A10 stay low (the 100k
+ * pull-downs) and the machine plays bank 0, the group's intro and fill-in
+ * figures, instead of one of the three main variations; that is
+ * KRYPTON_VARIATION_NONE, the zero value.
+ *
+ * OR KRYPTON_APPLY_NEXT_CYCLE into the value to defer the bank change to the
+ * next pattern cycle while the sequencer runs. KRYPTON_VARIATION_COUNT is the
+ * number of latched A/B/C banks, not the number of bit patterns. */
 typedef enum {
-    KRYPTON_VARIATION_A = 0,
-    KRYPTON_VARIATION_B,
-    KRYPTON_VARIATION_C,
-    KRYPTON_VARIATION_COUNT = 3,
-    KRYPTON_VARIATION_NONE = 3
+    KRYPTON_VARIATION_NONE = 0x00,
+    KRYPTON_VARIATION_A = 0x01,
+    KRYPTON_VARIATION_B = 0x02,
+    KRYPTON_VARIATION_C = 0x04,
+    KRYPTON_VARIATION_COUNT = 3
 } krypton_variation;
 
 /* The two positions of the Swing Beat switch. SWING_ONLY applies the swing
@@ -177,25 +195,19 @@ void krypton_trigger(krypton_context ctx, krypton_instr instr, uint8_t velocity)
 void krypton_trigger_note(krypton_context ctx, uint8_t note, uint8_t velocity);
 
 /* Select the pattern the sequencer plays. The group is a front-panel button and
- * the variation is one of its A/B/C buttons. An invalid group or variation is
- * ignored. While the sequencer is running the new pattern takes over at the
- * current playhead position, so a rhythm change does not restart the beat;
- * while it is stopped the new pattern starts at its first step. To make the
- * same single-group selection deferred, call krypton_select_rhythms() with the
- * group's bit OR-ed with KRYPTON_APPLY_NEXT_CYCLE. Use krypton_set_variation()
- * to switch banks without restarting. Passing KRYPTON_VARIATION_NONE selects
- * the group's bank 0, whose intro and fill-in figures loop measure by measure
- * as when no A/B/C button is latched. */
+ * the variation is a KRYPTON_VARIATION_A/B/C bit mask. An invalid group or a
+ * variation mask with unknown bits is ignored; a mask with several A/B/C bits
+ * resolves to the highest bank (C before B before A). While the sequencer is
+ * running the new pattern takes over at the current playhead position, so a
+ * rhythm change does not restart the beat; while it is stopped the new pattern
+ * starts at its first step. OR KRYPTON_APPLY_NEXT_CYCLE into `variation`
+ * to finish the current cycle first, exactly as the group-button flag does for
+ * krypton_select_rhythms(). Use krypton_set_variation() to switch banks
+ * without changing the group. Passing KRYPTON_VARIATION_NONE selects the
+ * group's bank 0, whose intro and fill-in figures loop measure by measure as
+ * when no A/B/C button is latched. */
 void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
                            krypton_variation variation);
-
-/* Schedule flags for krypton_select_rhythms(), OR-ed into the group-button
- * mask. KRYPTON_APPLY_NOW is zero, so an immediate selection needs no flag.
- * The flag lives in bit 16 because all sixteen group buttons occupy bits
- * 0..15; this mirrors the APPLY_NEXT_CYCLE flag of the sibling Mini Pops
- * library, widened by one bit for the KR-55's sixteen buttons. */
-#define KRYPTON_APPLY_NOW 0x00000000u
-#define KRYPTON_APPLY_NEXT_CYCLE 0x00010000u
 
 /* Select a pattern from a set of simultaneously pressed group buttons, the way
  * the panel behaves when several rhythm selectors are held together. Bit n of
@@ -213,8 +225,8 @@ void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
  * (groups 11-16) therefore selects the right group and applies the swing
  * amount as if the switch were in ALL RHYTHMS.
  *
- * OR KRYPTON_APPLY_NEXT_CYCLE into `group_buttons` to defer the change to the
- * next pattern cycle:
+ * OR KRYPTON_APPLY_NEXT_CYCLE into `group_buttons` or into `variation` to defer
+ * the change to the next pattern cycle:
  *
  * - With KRYPTON_APPLY_NOW (the plain mask), a running sequencer takes the new
  *   pattern at the current playhead position without restarting the beat, and
@@ -234,9 +246,10 @@ void krypton_select_rhythm(krypton_context ctx, krypton_rhythm_group group,
  * button being latched, which selects the group's bank 0 intro/fill-in loop.
  *
  * While the sequencer is stopped a selection takes effect at once and starts
- * at its first step, with or without the flag. An invalid variation is
- * ignored. This flag mirrors the scheduling of the sibling Mini Pops
- * library. */
+ * at its first step, with or without the flag. A variation mask with unknown
+ * bits, or a bank with no pattern, is ignored; several A/B/C bits resolve to
+ * the highest bank (C before B before A). This flag mirrors the scheduling of
+ * the sibling Mini Pops library. */
 void krypton_select_rhythms(krypton_context ctx, uint32_t group_buttons,
                             krypton_variation variation);
 
@@ -244,11 +257,14 @@ void krypton_select_rhythms(krypton_context ctx, uint32_t group_buttons,
  * playhead. The new bank takes over at the current step, as the hardware's
  * bank address lines do. While a deferred selection from
  * krypton_select_rhythms() is pending, the change is folded into that pending
- * selection instead and takes effect with it at the cycle wrap. Passing
- * KRYPTON_VARIATION_NONE releases the A/B/C bank and switches to the group's
- * bank 0 intro/fill-in loop at the current step, just as the bank address
- * lines do when the last variation button is let go. An invalid variation, or
- * a bank with no pattern, is ignored. */
+ * selection instead and takes effect with it at the cycle wrap. OR
+ * KRYPTON_APPLY_NEXT_CYCLE into `variation` to defer a standalone bank
+ * change to the next cycle while running; a stopped sequencer applies it at
+ * once. Passing KRYPTON_VARIATION_NONE releases the A/B/C bank and switches to
+ * the group's bank 0 intro/fill-in loop at the current step, just as the bank
+ * address lines do when the last variation button is let go. A variation mask
+ * with unknown bits, or a bank with no pattern, is ignored; several A/B/C bits
+ * resolve to the highest bank (C before B before A). */
 void krypton_set_variation(krypton_context ctx, krypton_variation variation);
 
 /* Start the selected pattern at its first step. The clock advances while

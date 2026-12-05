@@ -16,7 +16,12 @@
   and the noise/ring generators and per-voice circuits (bass drum, snare,
   cymbal, hi-hats, congas/toms, rimshot, claves, cowbell). Its address/bit model
   is used to decode the ROM image below and to cross-check this project's
-  rhythm chart.
+  rhythm chart. It is also the source for the button priority rules: the
+  sixteen rhythm selectors and the three A/B/C variation switches are
+  break-before-make +5V chains, so the furthest-right/upper button wins, with
+  the variation chain running right-to-left C → B → A. The article further
+  notes that an active intro or fill-in forces A10-A9 to `00` until the bar
+  line resets.
 
 ## ROM images
 

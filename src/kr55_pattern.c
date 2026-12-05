@@ -373,6 +373,14 @@ static void resolve_selection(uint16_t buttons, struct kr55_selection *sel)
     }
 }
 
+static int variation_is_valid(uint8_t variation)
+{
+    return (variation == (uint8_t)KRYPTON_VARIATION_NONE) ||
+           (variation == (uint8_t)KRYPTON_VARIATION_A) ||
+           (variation == (uint8_t)KRYPTON_VARIATION_B) ||
+           (variation == (uint8_t)KRYPTON_VARIATION_C);
+}
+
 /* Apply a group-button selection. `restart` is zero for a plain selection:
  * while the sequencer is running the playhead stays where it is, so a rhythm
  * change does not reset the position; when stopped the new pattern starts at
@@ -390,7 +398,7 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
     uint32_t step_pos;
     uint8_t started;
 
-    if (variation > (uint8_t)KRYPTON_VARIATION_NONE) {
+    if (variation_is_valid(variation) == 0) {
         return;
     }
 
@@ -436,6 +444,7 @@ static void apply_selection(struct kr55_context_s *ctx, uint16_t buttons,
     seq->short_pending = 0u;
     seq->intro_loop = 0u;
     seq->pending_valid = 0u;
+    seq->pending_variation_only = 0u;
 
     if ((was_running != 0u) && (restart == 0u)) {
         /* The hardware swaps the ROM address lines under a running step
@@ -755,7 +764,7 @@ void kr55_pattern_select_buttons_deferred(struct kr55_context_s *ctx,
     if (ctx == 0) {
         return;
     }
-    if (variation > (uint8_t)KRYPTON_VARIATION_NONE) {
+    if (variation_is_valid(variation) == 0) {
         return;
     }
 
@@ -773,6 +782,7 @@ void kr55_pattern_select_buttons_deferred(struct kr55_context_s *ctx,
 
     seq->pending_buttons = buttons;
     seq->pending_variation = variation;
+    seq->pending_variation_only = 0u;
     seq->pending_valid =
         ((sel.group != seq->group) || (variation != seq->variation) ||
          (sel.meter != seq->meter) || (sel.swing_auto != seq->swing_auto) ||
@@ -794,45 +804,11 @@ void kr55_pattern_select(struct kr55_context_s *ctx, uint8_t group,
     apply_selection(ctx, (uint16_t)1u << group, variation, 0u);
 }
 
-void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
+static void apply_variation(struct kr55_context_s *ctx, uint8_t variation,
+                            uint8_t restart)
 {
-    struct kr55_sequencer *seq;
+    struct kr55_sequencer *seq = &ctx->sequencer;
     const struct kr55_pattern *pattern;
-
-    if (ctx == 0) {
-        return;
-    }
-    if (variation > (uint8_t)KRYPTON_VARIATION_NONE) {
-        return;
-    }
-    seq = &ctx->sequencer;
-
-    /* A queued deferred selection owns the next cycle: retarget its bank
-     * instead of applying the change now, so the variation switches together
-     * with the pending selection at the wrap. If the retargeted selection
-     * becomes identical to the one already running, the pending change is
-     * dropped just as it is when the deferred call itself matches. Pending
-     * only exists while the clock runs; the running check makes that
-     * invariant local, so a stopped call falls through to the immediate
-     * change below, which clears any stale pending state with it. */
-    if ((seq->pending_valid != 0u) && (seq->running != 0u)) {
-        struct kr55_selection sel;
-
-        resolve_selection(seq->pending_buttons, &sel);
-        if ((variation != (uint8_t)KRYPTON_VARIATION_NONE) &&
-            (kr55_pattern_lookup(sel.group, variation) == 0)) {
-            return;
-        }
-        seq->pending_variation = variation;
-        seq->pending_valid =
-            ((sel.group != seq->group) || (variation != seq->variation) ||
-             (sel.meter != seq->meter) || (sel.swing_auto != seq->swing_auto) ||
-             (sel.route_a != seq->route_a) || (sel.route_b != seq->route_b) ||
-             (sel.route_c != seq->route_c))
-                ? 1u
-                : 0u;
-        return;
-    }
 
     if (variation == (uint8_t)KRYPTON_VARIATION_NONE) {
         if ((seq->intro == 0) && (seq->fill == 0)) {
@@ -846,15 +822,23 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
         }
     }
 
-    /* The bank address lines change in place: no playhead reset. If the new
-     * pattern is shorter, wrap the current step into it. Like any immediate
-     * change, it cancels a pending selection. */
     seq->pending_valid = 0u;
+    seq->pending_variation_only = 0u;
     seq->variation = variation;
     seq->pattern = pattern;
     seq->steps = (pattern != 0) ? main_steps_for(seq, pattern)
                                 : bank_steps_for(seq->meter);
-    if (seq->mode == (uint8_t)KR55_MODE_MAIN) {
+
+    if (restart != 0u) {
+        /* The cycle wrap is the hardware point where the bank lines move for a
+         * deferred change: start the new bank at step zero and drop any fill
+         * armed for this boundary, just as a deferred group selection does. */
+        seq->fill_pending = 0u;
+        seq->short_pending = 0u;
+        seq->intro_loop = 0u;
+        set_main_active(seq, 0u);
+        seq->step_pos = 0u;
+    } else if (seq->mode == (uint8_t)KR55_MODE_MAIN) {
         seq->active = active_for_step(seq, seq->step);
         seq->active_steps = seq->steps;
         if (seq->step >= seq->steps) {
@@ -864,6 +848,108 @@ void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
         seq->return_step = 0u;
     }
     update_lamps(seq);
+}
+
+void kr55_pattern_set_variation(struct kr55_context_s *ctx, uint8_t variation)
+{
+    struct kr55_sequencer *seq;
+
+    if (ctx == 0) {
+        return;
+    }
+    if (variation_is_valid(variation) == 0) {
+        return;
+    }
+    seq = &ctx->sequencer;
+
+    /* A queued deferred selection owns the next cycle: retarget its bank
+     * instead of applying the change now, so the variation switches together
+     * with the pending selection at the wrap. If the retargeted selection
+     * becomes identical to the one already running, the pending change is
+     * dropped just as it is when the deferred call itself matches. Pending
+     * only exists while the clock runs; the running check makes that
+     * invariant local, so a stopped call falls through to the immediate
+     * change below, which clears any stale pending state with it. */
+    if ((seq->pending_valid != 0u) && (seq->running != 0u)) {
+        if (seq->pending_variation_only != 0u) {
+            if ((variation != (uint8_t)KRYPTON_VARIATION_NONE) &&
+                (kr55_pattern_lookup(seq->group, variation) == 0)) {
+                return;
+            }
+            seq->pending_variation = variation;
+            seq->pending_valid =
+                (variation != seq->variation) ? 1u : 0u;
+            if (seq->pending_valid == 0u) {
+                seq->pending_variation_only = 0u;
+            }
+            return;
+        } else {
+            struct kr55_selection sel;
+
+            resolve_selection(seq->pending_buttons, &sel);
+            if ((variation != (uint8_t)KRYPTON_VARIATION_NONE) &&
+                (kr55_pattern_lookup(sel.group, variation) == 0)) {
+                return;
+            }
+            seq->pending_variation = variation;
+            seq->pending_valid =
+                ((sel.group != seq->group) || (variation != seq->variation) ||
+                 (sel.meter != seq->meter) ||
+                 (sel.swing_auto != seq->swing_auto) ||
+                 (sel.route_a != seq->route_a) ||
+                 (sel.route_b != seq->route_b) ||
+                 (sel.route_c != seq->route_c))
+                    ? 1u
+                    : 0u;
+            return;
+        }
+    }
+
+    /* The bank address lines change in place: no playhead reset. */
+    apply_variation(ctx, variation, 0u);
+}
+
+void kr55_pattern_set_variation_deferred(struct kr55_context_s *ctx,
+                                         uint8_t variation)
+{
+    struct kr55_sequencer *seq;
+
+    if (ctx == 0) {
+        return;
+    }
+    if (variation_is_valid(variation) == 0) {
+        return;
+    }
+    seq = &ctx->sequencer;
+
+    /* There is no current cycle to finish while stopped. */
+    if (seq->running == 0u) {
+        kr55_pattern_set_variation(ctx, variation);
+        return;
+    }
+
+    /* Fold the change into an existing deferred selection, or turn it into a
+     * bank-only pending change when no group selection is waiting. */
+    if (seq->pending_valid != 0u) {
+        kr55_pattern_set_variation(ctx, variation);
+        return;
+    }
+
+    if (variation == (uint8_t)KRYPTON_VARIATION_NONE) {
+        if ((seq->intro == 0) && (seq->fill == 0)) {
+            return;
+        }
+    } else if (kr55_pattern_lookup(seq->group, variation) == 0) {
+        return;
+    }
+
+    if (variation == seq->variation) {
+        return;
+    }
+    seq->pending_buttons = 0u;
+    seq->pending_variation = variation;
+    seq->pending_variation_only = 1u;
+    seq->pending_valid = 1u;
 }
 
 void kr55_pattern_start(struct kr55_context_s *ctx)
@@ -881,6 +967,7 @@ void kr55_pattern_start(struct kr55_context_s *ctx)
     seq->short_pending = 0u;
     seq->intro_loop = 0u;
     seq->pending_valid = 0u;
+    seq->pending_variation_only = 0u;
     seq->return_step = 0u;
     set_main_active(seq, 0u);
     seq->step_pos = 0u;
@@ -904,6 +991,7 @@ void kr55_pattern_stop(struct kr55_context_s *ctx)
     seq->short_pending = 0u;
     seq->intro_loop = 0u;
     seq->pending_valid = 0u;
+    seq->pending_variation_only = 0u;
     seq->return_step = 0u;
     set_main_active(seq, 0u);
     seq->step_pos = 0u;
@@ -1024,8 +1112,16 @@ static void advance_step(struct kr55_context_s *ctx)
          * This is the same point the hardware changes the ROM address lines
          * and is the deferred form of the immediate selection. */
         if ((seq->pending_valid != 0u) && (next >= seq->steps)) {
-            apply_selection(ctx, seq->pending_buttons, seq->pending_variation,
-                            1u);
+            uint8_t variation = seq->pending_variation;
+            uint8_t variation_only = seq->pending_variation_only;
+
+            seq->pending_valid = 0u;
+            seq->pending_variation_only = 0u;
+            if (variation_only != 0u) {
+                apply_variation(ctx, variation, 1u);
+            } else {
+                apply_selection(ctx, seq->pending_buttons, variation, 1u);
+            }
             return;
         }
 

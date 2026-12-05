@@ -2716,6 +2716,11 @@ static int command_rhythm(const char *path, krypton_variation render_variation)
     int grid_ok = 1;
     size_t first_bar_hits = 0u;
     size_t second_bar_hits = 0u;
+    size_t render_index = (render_variation == KRYPTON_VARIATION_C)
+                              ? 2u
+                              : ((render_variation == KRYPTON_VARIATION_B)
+                                     ? 1u
+                                     : 0u);
     struct kr55_context_s *internal;
 
     /* Decode every step of the group's three banks against the chart. */
@@ -2723,7 +2728,7 @@ static int command_rhythm(const char *path, krypton_variation render_variation)
          variation++) {
         const struct kr55_pattern *pattern = kr55_pattern_lookup(
             (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
-            (uint8_t)variation);
+            (uint8_t)(1u << variation));
 
         if ((pattern == 0) || (pattern->steps != 32u)) {
             printf("FAIL: the %s pattern is missing or not 32 steps\n",
@@ -2815,11 +2820,11 @@ static int command_rhythm(const char *path, krypton_variation render_variation)
     if ((buffer_is_silent(buffer, frames) != 0) ||
         (first_bar_hits == 0u) || (second_bar_hits == 0u)) {
         printf("FAIL: the %s replay is silent or empty in a bar\n",
-               variation_names[render_variation]);
+               variation_names[render_index]);
         failures++;
     } else {
         printf("ok  : the %s replay sounds across both bars\n",
-               variation_names[render_variation]);
+               variation_names[render_index]);
     }
 
     if (krypton_running(ctx) == 0) {
@@ -2882,8 +2887,8 @@ static int command_rhythms(void)
 
         for (variation = 0u;
              variation < (unsigned int)KRYPTON_VARIATION_COUNT; variation++) {
-            const struct kr55_pattern *pattern =
-                kr55_pattern_lookup((uint8_t)group, (uint8_t)variation);
+            const struct kr55_pattern *pattern = kr55_pattern_lookup(
+                (uint8_t)group, (uint8_t)(1u << variation));
             unsigned int step;
             int hits = 0;
 
@@ -2910,7 +2915,7 @@ static int command_rhythms(void)
 
             krypton_select_rhythm((krypton_context)ctx,
                                   (krypton_rhythm_group)group,
-                                  (krypton_variation)variation);
+                                  (krypton_variation)(1u << variation));
             krypton_start((krypton_context)ctx);
             krypton_process((krypton_context)ctx, buffer, frames);
             if (buffer_is_silent(buffer, frames) != 0) {
@@ -3590,6 +3595,80 @@ static int command_panel(void)
     } else {
         ok("the cycle wraps on the running pattern when pending is cleared");
     }
+
+    /* The A/B/C value is a button bitmap. Several pressed buttons resolve to
+     * the highest bank, mirroring the selector chain: C beats B beats A. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    krypton_select_rhythm(
+        (krypton_context)ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+        (krypton_variation)(KRYPTON_VARIATION_A | KRYPTON_VARIATION_B));
+    if (ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_B) {
+        fail("A|B did not resolve to the higher variation B");
+    } else {
+        krypton_select_rhythm(
+            (krypton_context)ctx, KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+            (krypton_variation)(KRYPTON_VARIATION_A | KRYPTON_VARIATION_B |
+                                KRYPTON_VARIATION_C));
+        if (ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_C) {
+            fail("A|B|C did not resolve to the highest variation C");
+        } else {
+            ok("simultaneous A/B/C buttons resolve to the highest bank");
+        }
+    }
+
+    /* The NEXT_CYCLE flag may live in the variation value instead of the
+     * group buttons. A standalone bank change then waits for the wrap. */
+    kr55_pattern_select(ctx, (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                        (uint8_t)KRYPTON_VARIATION_A);
+    krypton_start((krypton_context)ctx);
+    tick_steps(ctx, 28u);
+    krypton_set_variation(
+        (krypton_context)ctx,
+        (krypton_variation)(KRYPTON_VARIATION_C |
+                            KRYPTON_APPLY_NEXT_CYCLE));
+    if ((ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_A) ||
+        (ctx->sequencer.pending_valid == 0u) ||
+        (ctx->sequencer.pending_variation_only == 0u) ||
+        (ctx->sequencer.pending_variation != (uint8_t)KRYPTON_VARIATION_C) ||
+        (ctx->sequencer.step != 28u)) {
+        fail("a NEXT_CYCLE variation did not wait for the wrap");
+    } else {
+        ok("a NEXT_CYCLE variation waits for the cycle wrap");
+    }
+    tick_steps(ctx, 4u);
+    if ((ctx->sequencer.pending_valid != 0u) ||
+        (ctx->sequencer.pending_variation_only != 0u) ||
+        (ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_C) ||
+        (ctx->sequencer.step != 0u) ||
+        (ctx->sequencer.mode != (uint8_t)KR55_MODE_MAIN)) {
+        fail("the deferred variation did not take over at the wrap");
+    } else {
+        ok("a NEXT_CYCLE variation takes over at the cycle wrap");
+    }
+
+    /* The same flag works through krypton_select_rhythm(). */
+    krypton_select_rhythm(
+        (krypton_context)ctx, KRYPTON_GROUP_16_DISCO_1_2_3,
+        (krypton_variation)(KRYPTON_VARIATION_A |
+                            KRYPTON_APPLY_NEXT_CYCLE));
+    if ((ctx->sequencer.pending_valid == 0u) ||
+        (ctx->sequencer.group !=
+         (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE)) {
+        fail("a NEXT_CYCLE rhythm did not wait for the wrap");
+    } else {
+        ok("a NEXT_CYCLE rhythm waits for the cycle wrap");
+    }
+    tick_steps(ctx, 32u);
+    if ((ctx->sequencer.pending_valid != 0u) ||
+        (ctx->sequencer.group != (uint8_t)KRYPTON_GROUP_16_DISCO_1_2_3) ||
+        (ctx->sequencer.variation != (uint8_t)KRYPTON_VARIATION_A) ||
+        (ctx->sequencer.step != 0u)) {
+        fail("the NEXT_CYCLE rhythm did not take over at the wrap");
+    } else {
+        ok("a NEXT_CYCLE rhythm takes over at the cycle wrap");
+    }
+    krypton_stop((krypton_context)ctx);
 
     /* A variation change while a deferred selection is queued retargets that
      * pending selection's bank instead of applying now and cancelling it. */
@@ -4421,7 +4500,7 @@ static int command_api(void)
     krypton_select_rhythm(ctx, (krypton_rhythm_group)20,
                           KRYPTON_VARIATION_A);
     krypton_select_rhythm(ctx, KRYPTON_GROUP_16_DISCO_1_2_3,
-                          (krypton_variation)7);
+                          (krypton_variation)8);
     krypton_select_rhythms(ctx, 0u, KRYPTON_VARIATION_A);
     if ((internal->sequencer.group != (uint8_t)KRYPTON_GROUP_1_WALTZ) ||
         (internal->sequencer.variation != (uint8_t)KRYPTON_VARIATION_A)) {

@@ -38,18 +38,31 @@ static void audio_callback(krypton_context ctx, int16_t *out, size_t frames)
     krypton_process(ctx, out, frames);
 }
 
+static const char *variation_name(krypton_variation variation)
+{
+    switch (variation) {
+    case KRYPTON_VARIATION_A:
+        return "A";
+    case KRYPTON_VARIATION_B:
+        return "B";
+    case KRYPTON_VARIATION_C:
+        return "C";
+    default:
+        return "none";
+    }
+}
+
 static void print_pattern(const struct krypton_pattern_view *view)
 {
     static const char *const voice_names[KRYPTON_INSTR_COUNT] = {
         "bass drum", "snare", "cymbal", "closed hat", "open hat", "low conga",
         "high conga", "bass tom", "tom tom", "rimshot", "claves", "cowbell"
     };
-    static const char *const variation_names[] = { "A", "B", "C" };
     unsigned int s;
     unsigned int v;
 
     printf("group %u, variation %s\n", (unsigned int)view->group + 1u,
-           variation_names[view->variation]);
+           variation_name(view->variation));
     printf("pattern: %u steps, %u beats/measure, intro %s, fill-in %s\n",
            view->step_count, view->beats_per_measure,
            view->intro_available ? "yes" : "no",
@@ -114,8 +127,8 @@ int main(int argc, char **argv)
     size_t total_frames;
     size_t rendered = 0u;
     size_t frames;
-    unsigned int group_arg = 4u;
-    unsigned int variation_arg = 1u;
+    unsigned int group_arg = (unsigned int)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE;
+    unsigned int variation_arg = (unsigned int)KRYPTON_VARIATION_B;
     unsigned int bpm = 120u;
     unsigned int milliseconds = 2000u;
     const char *path = "play_rhythm.wav";
@@ -136,15 +149,15 @@ int main(int argc, char **argv)
         switch (argv[2][0]) {
         case 'a':
         case 'A':
-            variation_arg = 0u;
+            variation_arg = (unsigned int)KRYPTON_VARIATION_A;
             break;
         case 'b':
         case 'B':
-            variation_arg = 1u;
+            variation_arg = (unsigned int)KRYPTON_VARIATION_B;
             break;
         case 'c':
         case 'C':
-            variation_arg = 2u;
+            variation_arg = (unsigned int)KRYPTON_VARIATION_C;
             break;
         default:
             fprintf(stderr, "play_rhythm: variation must be a, b or c\n");

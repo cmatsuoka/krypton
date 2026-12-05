@@ -153,15 +153,28 @@ int krypton_running(const krypton_context ctx);
 
 `krypton_select_rhythm()` picks one of the sixteen front-panel
 `KRYPTON_GROUP_1_*`–`KRYPTON_GROUP_16_*` buttons and one of its
-`KRYPTON_VARIATION_A/B/C` banks. While the sequencer is running the new
+`KRYPTON_VARIATION_A/B/C` banks. The variation is a button bitmask: A is bit
+0 (value 1), B bit 1 (value 2) and C bit 2 (value 4), and
+`KRYPTON_VARIATION_NONE` is zero. While the sequencer is running the new
 pattern takes over at the current playhead position, so changing rhythms does
 not restart the beat; while it is stopped the new pattern starts at its first
 step.
 
+The owner's manual does not describe simultaneous A/B/C presses, but Electric
+Druid's analysis shows the three switches are a mechanical break-before-make
++5V priority chain wired right-to-left C → B → A. The furthest-right button
+therefore wins and cuts power to the others: any combination containing C
+resolves to C, `A|B` resolves to B, and A alone stays A. The library resolves a
+multi-button mask with the same priority. A mask with bits outside A/B/C is
+ignored. While an intro or fill-in plays, the hardware forces the bank lines to
+`00` regardless of the held buttons; the library likewise plays the group's
+bank 0 intro/fill figures for that interval.
+
 `krypton_select_rhythms()` reproduces holding several group buttons at once:
 bit n of `group_buttons` is group n (`bit 0` = `KRYPTON_GROUP_1_WALTZ`). The
-sixteen switches are one series chain, so the highest set bit wins the ROM
-address (upper row ahead of the lower, rightmost ahead of the rest). `5/4`
+sixteen switches are one series break-before-make +5V chain [Electric Druid],
+so the highest set bit wins the ROM address (upper row ahead of the lower,
+rightmost ahead of the rest). `5/4`
 and `WALTZ` have direct counter-reset contacts and shorten the cycle even
 when a higher button wins; `BALLAD` has no separate contact and only forces
 24 steps when it is itself the winner, so `BALLAD` + a higher button stays in
@@ -181,8 +194,10 @@ the Waltz intro/fill-in loop. `krypton_set_variation()` accepts the same value
 and switches to the bank 0 loop in place.
 
 Or-ing `KRYPTON_APPLY_NEXT_CYCLE` (bit 16, above the sixteen group bits) into
-`group_buttons` defers the change, mirroring the sibling Mini Pops library's
-`POPS_APPLY_NEXT_CYCLE`. While the sequencer is running the current cycle
+`group_buttons` or into `variation` defers the change, mirroring the sibling
+Mini Pops library's `POPS_APPLY_NEXT_CYCLE`. The flag works with all three
+entry points.
+While the sequencer is running the current cycle
 finishes on the old selection and the new one takes over when the last step
 wraps to the first, starting the new pattern at its first step. A later
 deferred call replaces an earlier one, and an immediate selection cancels a
@@ -191,14 +206,17 @@ change instead. The takeover also clears an armed intro/fill-in request — a
 fill due on that wrap boundary is dropped, so press the button again once the
 new pattern is running. While stopped the change applies at once, with or
 without the flag. To defer a single-group selection, pass that group's bit
-together with `KRYPTON_APPLY_NEXT_CYCLE` to `krypton_select_rhythms()`.
+together with `KRYPTON_APPLY_NEXT_CYCLE` to `krypton_select_rhythms()`, or OR
+`KRYPTON_APPLY_NEXT_CYCLE` into the variation of `krypton_select_rhythm()`.
 
 `krypton_set_variation()` changes the A/B/C bank without restarting the
 playhead, like the hardware's bank address lines; the new bank takes over at
-the current step. While a deferred selection is pending, the bank change is
-folded into that pending selection instead: it is not applied to the running
-pattern now, and the new bank takes over together with the deferred selection
-at the cycle wrap.
+the current step. Or-ing `KRYPTON_APPLY_NEXT_CYCLE` defers a standalone
+bank change to the next cycle while running, and a stopped sequencer applies
+it at once. While a deferred selection is pending, the bank change is folded
+into that pending selection instead: it is not applied to the running pattern
+now, and the new bank takes over together with the deferred selection at the
+cycle wrap.
 
 - `krypton_start()` begins the selected pattern at its first step.
   Starting again while running restarts from the first step.
@@ -328,10 +346,11 @@ int krypton_get_pattern_view(const krypton_context ctx,
                              struct krypton_pattern_view *view);
 ```
 
-A read-only snapshot of the selected pattern for host UIs. `step_count` is
-the effective length after the beat buttons trimmed it (two 4/4 bars, a 3/4
-or a 5/4 measure); `beats_per_measure` is 3, 4 or 5 on the fixed
-sixteenth-note grid (four steps per beat). `intro_available`/`fill_available`
+A read-only snapshot of the selected pattern for host UIs. `variation` is the
+resolved bank bit (`KRYPTON_VARIATION_A`, `B`, `C` or `NONE`), never a
+multi-button mask. `step_count` is the effective length after the beat
+buttons trimmed it (two 4/4 bars, a 3/4 or a 5/4 measure); `beats_per_measure`
+is 3, 4 or 5 on the fixed sixteenth-note grid (four steps per beat). `intro_available`/`fill_available`
 report what `krypton_intro_fill()` can play for this selection; for the 5/4
 group both are set because its fill-in is its intro curve.
 

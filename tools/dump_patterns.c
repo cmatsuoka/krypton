@@ -117,8 +117,10 @@ int main(void)
          group++) {
         for (variation = 0u;
              variation < (unsigned int)KRYPTON_VARIATION_COUNT; variation++) {
-            const struct kr55_pattern *pattern =
-                kr55_pattern_lookup((uint8_t)group, (uint8_t)variation);
+            /* krypton_variation is a button bitmask (A=1, B=2, C=4); bank
+             * index i is the value 1u << i. */
+            const struct kr55_pattern *pattern = kr55_pattern_lookup(
+                (uint8_t)group, (uint8_t)(1u << variation));
 
             printf("PATTERN %u %u \"%s %s\" steps=%u\n", group + 1u,
                    variation, group_names[group],

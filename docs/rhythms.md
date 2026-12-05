@@ -39,9 +39,10 @@ same one-bar loop because the intro and fill-in share one curve.
 
 The sixteen group buttons are arranged in two rows of eight. The upper row
 holds groups 9-16 and the lower row groups 1-8. Electrically they are one
-series chain, so the highest group number wins the ROM address; that also
-covers the manual's "rightmost wins, upper wins" cases. The library exposes
-that as a bit mask: bit `n` is the button of group `n + 1`.
+series break-before-make +5V chain, so the highest group number wins the ROM
+address; that also covers the manual's "rightmost wins, upper wins" cases
+[Electric Druid]. The library exposes that as a bit mask: bit `n` is the button
+of group `n + 1`.
 
 The special beat buttons modify the group that wins the selection:
 
@@ -68,6 +69,16 @@ same OR buses, so it shows the routing the hardware would actually fire, not
 just the winning group's stored route. Ballad alone is 6/8 and uses the same
 24-step early-reset window as the 3/4 groups. It also runs on the same step
 clock as every other group; the chart's triplet feel is not a tempo change.
+
+The three A/B/C bank buttons are a separate selector from the sixteen rhythm
+buttons. Like the group buttons they are a mechanical break-before-make +5V
+priority chain, wired right-to-left C → B → A, so a simultaneous press gives
+the furthest-right button the bank and cuts power to the others [Electric
+Druid]. Thus A+C, B+C or A+B+C plays C, A+B plays B, and A alone plays A.
+While an intro or fill-in is playing the control logic temporarily forces
+A10-A9 to `00` (bank 0) regardless of the held bank, until the bar line resets
+[Electric Druid]. The library exports the bank as a bitmask (A = 1, B = 2,
+C = 4) and resolves a multi-button mask with the same C > B > A priority.
 
 The 100 kΩ pull-downs define the unlatched states. With no rhythm button held,
 A8-A5 stay at 0000, so the machine falls back to group 1 (Waltz) in 3/4 with

@@ -546,6 +546,11 @@ chart:
 - a variation change while a deferred selection is pending retargets that
   selection's bank and takes effect with it at the cycle wrap; a retarget that
   makes the pending selection match the running one clears it;
+- the A/B/C buttons are a bitmask (A = 1, B = 2, C = 4); Electric Druid's
+  right-to-left C → B → A break-before-make priority chain makes several
+  pressed banks resolve to the highest one (A+B gives B; any mask containing C
+  gives C), and OR-ing the NEXT_CYCLE flag into the variation defers the bank
+  change to the cycle wrap;
 - a zero rhythm mask falls back to Waltz in 3/4 with all routing lines low;
 - no A/B/C bank (`KRYPTON_VARIATION_NONE`) loops the group's intro and fill-in
   over the meter's cycle, and the pattern view shows the same split;
@@ -604,9 +609,9 @@ listed by `make check`.
 | 3 | Swing reaches the classic 2:1 triplet at half travel and the panel's 71:29 maximum (about 2.45:1) at full travel, and each pair keeps its straight length so the clock does not drift. | `cf41541` | `swing_displacement_q16()` and the pair lengthen/shorten in `latch_step()` | Yes |
 | 4 | The analog tempo drop at high swing is deliberately not modelled; the average step clock stays exact. | `cf41541` | no tempo change is applied with swing | Yes (intentional) |
 | 5 | The swing control is a 17-point piecewise-linear approximation of the panel's reverse-log taper, evaluated integer-only and clamped before the table lookup. | `718e9d0` | `kr55_swing_displacement_table[]` and the clamp in `swing_displacement_q16()` | Yes |
-| 6 | The sixteen group switches are one series chain, so the highest group number wins the ROM address (the manual's rightmost/upper cases). | `a33aa15` | `priority_group()` | Yes |
+| 6 | The sixteen group switches are one series chain, so the highest group number wins the ROM address (the manual's rightmost/upper cases). | `a33aa15`; Electric Druid | `priority_group()` | Yes |
 | 7 | WALTZ and 5/4 have direct counter-reset contacts and force their shorter cycle even when a higher button wins the ROM address; BALLAD only forces 24 steps when it is the winner, and the shortest active reset wins. | `a33aa15` | `meter_for()` | Yes |
-| 8 | The `a`/`b`/`c` and `SWING` diodes are wired-OR, so every held button contributes voice routing and swing, not only the ROM winner. | `a33aa15` | `resolve_selection()` ORs the routes and sets `swing_auto` for every held Swing button | Yes |
+| 8 | The `a`/`b`/`c` and `SWING` diodes are wired-OR, so every held button contributes voice routing and swing, not only the ROM winner. | `a33aa15`; Electric Druid | `resolve_selection()` ORs the routes and sets `swing_auto` for every held Swing button | Yes |
 | 9 | A 32-step pattern forced to 3/4 reads the hardware address window, skipping the third beat of each physical bar, instead of truncating the first 24 contiguous steps. | `a33aa15` | `kr55_pattern_read_step()` and `kr55_triple_window[]` | Yes |
 | 10 | The wired-OR routes drive both step firing and the pattern view. | `a33aa15` | `fire_step()` / `kr55_pattern_step_voices_at()` | Yes |
 | 11 | With no rhythm button held, the pull-downs leave A5-A8 low, so the machine falls back to group 1 (Waltz), triple time (24 steps), all `a`/`b`/`c` lines low and no auto-swing. | this change | zero mask resolves through `priority_group()` / `meter_for()` in `apply_selection()` | Yes |
@@ -621,6 +626,8 @@ listed by `make check`.
 | 20 | The bass drum, snare and cymbal have independent trigger/envelope paths and can sound with any other voice. | service schematic, trigger matrix | no cross-voice release for these voices; `krypton_test --mixer` and `--simultaneous` | Yes |
 | 21 | A closed-hat trigger resets a ringing open hat, but the hats have separate VCAs and a same-frame open/closed pair rings both. | service schematic, cymbal/hi-hat sheet | `kr55_trigger()` and `kr55_voice_cut_open_hat()`; `krypton_test --hats` and `--simultaneous` | Yes, see note d |
 | 22 | ROM bits 6/7 have only the four 4052 pairings (High Conga + Rimshot, High Conga + Cowbell, High Conga + Claves, Rimshot + Cowbell); the other two pairings do not exist. | service schematic, trigger matrix | `kr55_pattern_step_voices_route()`; ROM cross-check | Yes |
+| 23 | The three A/B/C variation switches are a mechanical right-to-left (C → B → A) break-before-make +5V priority chain, so simultaneous presses give C over B over A (A+B plays B). | Electric Druid | `resolve_variation_arg()` in `src/kr55.c` | Yes |
+| 24 | While an intro or fill-in plays, the control logic forces A10-A9 to `00` regardless of the held bank, until the bar line resets. | Electric Druid | intro/fill playback reads the group's bank-0 figures independently of the latched bank (`active_for_step()`, `step_source()`) | Yes |
 
 Note a: under a forced 3/4 or 6/8 meter (the only case where a stored 16-step
 intro/fill-in half is longer than one measure), a bank-0 half plays its first
