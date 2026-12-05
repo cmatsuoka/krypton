@@ -752,7 +752,8 @@ static uint8_t fire_step(struct kr55_context_s *ctx)
         return 0u;
     }
 
-    mask = kr55_pattern_step_voices(seq->group, seq->active->rom[seq->step]);
+    mask = kr55_pattern_step_voices(
+        seq->group, kr55_pattern_rom(seq->active)[seq->step]);
     if (mask == 0u) {
         return 0u;
     }

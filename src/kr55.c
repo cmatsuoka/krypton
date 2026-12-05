@@ -52,6 +52,7 @@ void kr55_init(struct kr55_context_s *ctx, uint32_t sample_rate)
     }
 
     kr55_sine_init();
+    kr55_softclip_init();
 
     memset(ctx, 0, sizeof(*ctx));
 
@@ -432,56 +433,56 @@ void krypton_trigger(krypton_context handle, krypton_instr instr,
 
 /* The fixed MIDI note map, pinned in docs/api.md. The KR-55 predates MIDI, so
  * this is a host-convenience choice following the General MIDI percussion
- * assignment; a note the library cannot play falls out of the switch. */
+ * assignment. The table stores instrument + 1 and leaves every other note at
+ * zero, so a note the library cannot play is a single range check plus a
+ * sentinel test. */
+#define KR55_NOTE_FIRST KRYPTON_NOTE_BASS_DRUM
+#define KR55_NOTE_LAST KRYPTON_NOTE_CLAVES
+
+static const uint8_t kr55_note_instr[KR55_NOTE_LAST - KR55_NOTE_FIRST + 1u] = {
+    [KRYPTON_NOTE_BASS_DRUM - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_BASS_DRUM,
+    [KRYPTON_NOTE_RIMSHOT - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_RIMSHOT,
+    [KRYPTON_NOTE_SNARE - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_SNARE,
+    [KRYPTON_NOTE_BASS_TOM - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_BASS_TOM,
+    [KRYPTON_NOTE_CLOSED_HAT - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_CLOSED_HAT,
+    [KRYPTON_NOTE_TOM_TOM - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_TOM_TOM,
+    [KRYPTON_NOTE_OPEN_HAT - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_OPEN_HAT,
+    [KRYPTON_NOTE_CYMBAL - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_CYMBAL,
+    [KRYPTON_NOTE_COWBELL - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_COWBELL,
+    [KRYPTON_NOTE_HIGH_CONGA - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_HIGH_CONGA,
+    [KRYPTON_NOTE_LOW_CONGA - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_LOW_CONGA,
+    [KRYPTON_NOTE_CLAVES - KR55_NOTE_FIRST] =
+        1u + (uint8_t)KRYPTON_INSTR_CLAVES
+};
+
 void krypton_trigger_note(krypton_context handle, uint8_t note,
                           uint8_t velocity)
 {
-    krypton_instr instr;
+    uint8_t mapped;
 
     (void)velocity;
 
-    switch (note) {
-    case KRYPTON_NOTE_BASS_DRUM:
-        instr = KRYPTON_INSTR_BASS_DRUM;
-        break;
-    case KRYPTON_NOTE_SNARE:
-        instr = KRYPTON_INSTR_SNARE;
-        break;
-    case KRYPTON_NOTE_CYMBAL:
-        instr = KRYPTON_INSTR_CYMBAL;
-        break;
-    case KRYPTON_NOTE_CLOSED_HAT:
-        instr = KRYPTON_INSTR_CLOSED_HAT;
-        break;
-    case KRYPTON_NOTE_OPEN_HAT:
-        instr = KRYPTON_INSTR_OPEN_HAT;
-        break;
-    case KRYPTON_NOTE_LOW_CONGA:
-        instr = KRYPTON_INSTR_LOW_CONGA;
-        break;
-    case KRYPTON_NOTE_HIGH_CONGA:
-        instr = KRYPTON_INSTR_HIGH_CONGA;
-        break;
-    case KRYPTON_NOTE_BASS_TOM:
-        instr = KRYPTON_INSTR_BASS_TOM;
-        break;
-    case KRYPTON_NOTE_TOM_TOM:
-        instr = KRYPTON_INSTR_TOM_TOM;
-        break;
-    case KRYPTON_NOTE_RIMSHOT:
-        instr = KRYPTON_INSTR_RIMSHOT;
-        break;
-    case KRYPTON_NOTE_CLAVES:
-        instr = KRYPTON_INSTR_CLAVES;
-        break;
-    case KRYPTON_NOTE_COWBELL:
-        instr = KRYPTON_INSTR_COWBELL;
-        break;
-    default:
+    if ((note < KR55_NOTE_FIRST) || (note > KR55_NOTE_LAST)) {
+        return;
+    }
+    mapped = kr55_note_instr[note - KR55_NOTE_FIRST];
+    if (mapped == 0u) {
         return;
     }
 
-    kr55_trigger((struct kr55_context_s *)handle, instr);
+    kr55_trigger((struct kr55_context_s *)handle,
+                 (krypton_instr)(mapped - 1u));
 }
 
 void krypton_select_rhythm(krypton_context handle, krypton_rhythm_group group,
@@ -691,8 +692,8 @@ int krypton_get_pattern_view(const krypton_context handle,
 
     for (step = 0u; step < (unsigned int)KRYPTON_PATTERN_MAX_STEPS; step++) {
         if ((pattern != 0) && (step < (unsigned int)view->step_count)) {
-            view->step_voices[step] =
-                kr55_pattern_step_voices(group, pattern->rom[step]);
+            view->step_voices[step] = kr55_pattern_step_voices(
+                group, kr55_pattern_rom(pattern)[step]);
         } else {
             view->step_voices[step] = 0u;
         }

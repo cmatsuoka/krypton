@@ -783,6 +783,7 @@ static int command_body(void)
  * DC blocker that removes the saturator's offset from the kick path. */
 static int command_shaper(void)
 {
+    kr55_softclip_init();
     const uint32_t fs = KRYPTON_DEFAULT_SAMPLE_RATE;
     const int64_t q31_one = 1LL << 31;
     const int64_t rail = (int64_t)INT32_MAX * 10;
@@ -2626,7 +2627,7 @@ static int command_rhythm(const char *path, krypton_variation render_variation)
             for (i = 0u; i < 32u; i++) {
                 unsigned int mask = kr55_pattern_step_voices(
                     (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
-                    pattern->rom[i]);
+                    kr55_pattern_rom(pattern)[i]);
                 int hit =
                     (int)((mask >> (unsigned int)expected[variation][row].instr)
                           & 1u);
@@ -2784,8 +2785,9 @@ static int command_rhythms(void)
                 continue;
             }
             for (step = 0u; step < pattern->steps; step++) {
-                if (kr55_pattern_step_voices((uint8_t)group,
-                                             pattern->rom[step]) != 0u) {
+                if (kr55_pattern_step_voices(
+                        (uint8_t)group,
+                        kr55_pattern_rom(pattern)[step]) != 0u) {
                     hits = 1;
                     break;
                 }
@@ -2834,12 +2836,14 @@ static int command_rhythms(void)
             continue;
         }
         for (step = 0u; step < expected; step++) {
-            if (kr55_pattern_step_voices((uint8_t)group, intro->rom[step]) !=
-                0u) {
+            if (kr55_pattern_step_voices(
+                    (uint8_t)group,
+                    kr55_pattern_rom(intro)[step]) != 0u) {
                 intro_hits = 1;
             }
-            if (kr55_pattern_step_voices((uint8_t)group, fill->rom[step]) !=
-                0u) {
+            if (kr55_pattern_step_voices(
+                    (uint8_t)group,
+                    kr55_pattern_rom(fill)[step]) != 0u) {
                 fill_hits = 1;
             }
         }
@@ -3337,9 +3341,11 @@ static int command_intro_fill(const char *path)
          row++) {
         for (i = 0u; i < 16u; i++) {
             unsigned int intro_mask = kr55_pattern_step_voices(
-                (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE, intro->rom[i]);
+                (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                kr55_pattern_rom(intro)[i]);
             unsigned int fill_mask = kr55_pattern_step_voices(
-                (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE, fill->rom[i]);
+                (uint8_t)KRYPTON_GROUP_4_MAMBO_RUMBA_BEGUINE,
+                kr55_pattern_rom(fill)[i]);
             int intro_hit =
                 (int)((intro_mask >> (unsigned int)intro_expected[row].instr) &
                       1u);

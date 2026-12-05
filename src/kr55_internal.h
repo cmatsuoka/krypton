@@ -77,8 +77,13 @@ int16_t kr55_sine_interp(uint32_t phase);
  * stored value is softclip(3u) / 10 in Q31; the engine multiplies by 10 after
  * the lookup to recover the +/-10 saturation range. Q31 would overflow at 10,
  * so the caller accumulates in int64_t. Only entries 128..255 are stored;
- * see kr55_tables.c. */
-extern const int32_t kr55_softclip_half[KR55_SOFTCLIP_HALF_SIZE];
+ * see kr55_tables.c. The table is built at library start. */
+extern int32_t kr55_softclip_half[KR55_SOFTCLIP_HALF_SIZE];
+
+/* Build the soft-clip table. Idempotent. Must run before the first
+ * kr55_softclip_q31() call; kr55_init() does it, and before then the table
+ * reads as all zeros. */
+void kr55_softclip_init(void);
 
 /* Sine-table phase increment for a frequency in Hz. */
 struct kr55_osc {
@@ -337,7 +342,8 @@ void kr55_buses_process_mask(struct kr55_buses *buses,
 void kr55_buses_process(struct kr55_buses *buses, struct kr55_bus_frame *frame);
 
 /* Symmetric soft clip over [-3, 3]. The result is Q31 and may exceed 1.0 (up
- * to +/-10), so it is returned as int64_t. */
+ * to +/-10), so it is returned as int64_t. The table must have been built by
+ * kr55_softclip_init() first (kr55_init() does it). */
 int64_t kr55_softclip_q31(int64_t sample_q31);
 
 /* Asymmetric kick saturator: y = x + (a * x^2) >> 31, evaluated in int64_t and
@@ -595,14 +601,22 @@ int16_t kr55_mixer_to_q15(const struct kr55_mixer *mixer, int64_t sum_q31);
  * covers 16, 20, 24 or 32 steps. */
 #define KR55_PATTERN_MAX_STEPS 32
 
-/* The pattern entries stay naturally aligned: packing the struct would put the
- * rom pointer at a non-pointer offset and force an unaligned load, which faults
- * or splits on strict-alignment targets. The couple of padding bytes per entry
- * are not worth that portability hazard. */
+/* Every ROM image is packed into one byte array, and a pattern stores a
+ * 16-bit offset into it rather than a pointer. The entry is then four bytes
+ * with no pointer padding, and the byte images need no per-array alignment.
+ * The offset is only ever added to the image base, so no unaligned pointer is
+ * ever formed. */
 struct kr55_pattern {
     uint8_t steps;
-    const uint8_t *rom;
+    uint16_t rom_offset;
 };
+
+extern const uint8_t kr55_rom[];
+
+static inline const uint8_t *kr55_pattern_rom(const struct kr55_pattern *p)
+{
+    return &kr55_rom[p->rom_offset];
+}
 
 /* The pattern table is sparse until more rhythms are transcribed. A group or
  * variation without a pattern returns NULL. Intro and fill-in patterns are one

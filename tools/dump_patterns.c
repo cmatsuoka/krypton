@@ -65,7 +65,7 @@ static void dump_bytes(const struct kr55_pattern *pattern)
 
     printf("BYTES");
     for (step = 0u; step < pattern->steps; step++) {
-        printf(" %02x", pattern->rom[step]);
+        printf(" %02x", kr55_pattern_rom(pattern)[step]);
     }
     putchar('\n');
 }
@@ -83,7 +83,8 @@ static void dump_rows(unsigned int group, const struct kr55_pattern *pattern)
 
         for (step = 0u; step < pattern->steps; step++) {
             unsigned int mask =
-                kr55_pattern_step_voices((uint8_t)group, pattern->rom[step]);
+                kr55_pattern_step_voices((uint8_t)group,
+                                         kr55_pattern_rom(pattern)[step]);
 
             if (((mask >> (unsigned int)voice_codes[row].instr) & 1u) != 0u) {
                 any = 1;
@@ -96,7 +97,8 @@ static void dump_rows(unsigned int group, const struct kr55_pattern *pattern)
         printf("ROW %s ", voice_codes[row].code);
         for (step = 0u; step < pattern->steps; step++) {
             unsigned int mask =
-                kr55_pattern_step_voices((uint8_t)group, pattern->rom[step]);
+                kr55_pattern_step_voices((uint8_t)group,
+                                         kr55_pattern_rom(pattern)[step]);
 
             putchar((((mask >> (unsigned int)voice_codes[row].instr) & 1u) != 0u)
                         ? 'O'
